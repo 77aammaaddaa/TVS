@@ -1,5 +1,4 @@
 User-agent: *
 Allow: /
-Disallow: /admin/
 
-Sitemap: https://tvs-cw1.pages.dev/sitemap.xml
+Sitemap: https://77aammaaddaa.github.io/TVS/sitemap.xml
