@@ -1,0 +1,8 @@
+# GitHub Pages (Jekyll) settings for the TVS site.
+# Kleiv8 is a separate Astro project: its .astro files break the Jekyll build, so it is not part of this site.
+exclude:
+  - Kleiv8
+  - Gemfile
+  - Gemfile.lock
+  - node_modules
+  - vendor
