@@ -1,2 +1,6 @@
 /corebalance-os/node_modules
 Kleiv8/.env.example
+
+# Python cache
+__pycache__/
+*.pyc
