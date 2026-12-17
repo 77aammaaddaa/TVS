@@ -2,8 +2,15 @@
 # Kleiv8 is a separate Astro project: its .astro files break the Jekyll build, so it is not part of this site.
 exclude:
   - Kleiv8
+  - corebalance-os
   - Gemfile
   - Gemfile.lock
   - node_modules
   - vendor
   - README.md
+  - AGENTS.md
+  - ROADMAP.md
+  - KNOWN_ISSUES.md
+  - CHANGELOG.md
+  - tools/README.md
+  - tvs.page/README.md
