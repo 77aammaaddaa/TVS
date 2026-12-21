@@ -1,5 +1,7 @@
 import {
+  addDaysIso,
   addMonthsIso,
+  eDateIso,
   D,
   daysBetween,
   dDiv,
@@ -24,6 +26,7 @@ import type {
   DerivedLiability,
   DerivedTransaction,
 } from './ledgerEngine.js';
+import { dueWithin30Days } from './ledgerEngine.js';
 import type { ComputedSVEAsset } from './sveEngine.js';
 
 export interface DerivedBudgetRow {
@@ -145,6 +148,7 @@ export interface ComputedPlanningAndFlow {
   totalBudgetActual: number;
   goals: DerivedGoalRow[];
   totalFreeCashForGoals: number;
+  unallocatedGoalCash: number;
   totalActiveGoalsCost: number;
   totalAllocatedGoals: number;
   forecasts: DerivedForecastItem[];
@@ -294,7 +298,12 @@ export function computePlanningAndFlow(params: {
       const expDate =
         sve.expectedCollectionDate && sve.expectedCollectionDate > '2026-01-01'
           ? sve.expectedCollectionDate
-          : addMonthsIso(sysToday, 1);
+          : addDaysIso(sysToday, 30);
+      // What is still owed + what already came back through transfers
+      const transferredOut = derivedTransactions
+        .filter((t) => t.type === 'Transfer' && t.assetUsedId === sve.id)
+        .reduce((acc, t) => acc.plus(t.amount), D(0));
+      const certainty = sve.certaintyPct ?? 0.85;
       return {
         id: `auto-fcst-${sve.id}`,
         code: `FA${String(idx + 1).padStart(2, '0')}`,
@@ -302,8 +311,8 @@ export function computePlanningAndFlow(params: {
         entityId: sve.entityId,
         sourceType: /جمعي|rosca/i.test(sve.name) ? 'RoSCA' : 'Receivable',
         expectedDate: expDate,
-        baseAmount: Math.max(sve.historicalCost, da?.currentValue ?? 0),
-        certaintyPct: sve.certaintyPct ?? (expDate < sysToday ? 0.6 : 0.85),
+        baseAmount: round2(D(dMax0(da?.currentValue ?? 0)).plus(transferredOut)),
+        certaintyPct: expDate < sysToday ? Math.min(certainty, 0.6) : certainty,
         linkedAssetId: sve.id,
         linkedCategory: sve.name,
         note: sve.note,
@@ -425,8 +434,11 @@ export function computePlanningAndFlow(params: {
       .filter((l) => l.status === 'Urgent' && l.liabilType !== 'Commitment')
       .reduce((acc, l) => acc.plus(l.remainingBalance), D(0)),
   );
-  const freeCashPool = dMax0(D(totalCash).minus(urgentDebts));
-  const combined90Pool = round2(D(totalCash).plus(D(totalInvestAssets).times(0.9)));
+  const reserved = settings.reserve30DayObligations ?? true
+    ? Math.max(urgentDebts, dueWithin30Days(derivedLiabilities))
+    : urgentDebts;
+  const freeCashPool = dMax0(D(totalCash).minus(reserved));
+  const investPool = round2(D(totalInvestAssets).times(0.9));
 
   const prelimGoals = goals.map((g, idx) => {
     const paidActual = round2(
@@ -437,7 +449,7 @@ export function computePlanningAndFlow(params: {
     const isInactive = g.status === 'Cancelled' || g.status === 'Failed';
     const isCompleted =
       !isInactive &&
-      (g.status === 'Completed' || (g.estimatedCost > 0 && paidActual >= g.estimatedCost * 0.75));
+      (g.status === 'Completed' || (g.estimatedCost > 0 && paidActual >= g.estimatedCost));
     const isEligible = !isInactive && g.status !== 'Postponed' && !isCompleted;
     const netNeed = isEligible ? dMax0(D(g.estimatedCost).minus(paidActual)) : 0;
 
@@ -449,20 +461,15 @@ export function computePlanningAndFlow(params: {
         : prioRank * 10_000_000_000 + daysFromEpoch * 100_000 + Math.round(netNeed) * 10 + idx;
 
     // +3-Month Cash + Forecast Inflows - Debts Due (+3m)
-    const currentCashNonRec = round2(
-      derivedAssets
-        .filter((a) => a.assetType === 'Current' && a.liquidType !== 'Receivable')
-        .reduce((acc, a) => acc.plus(a.currentValue), D(0)),
-    );
     const pendingForecastsToTarget = round2(
       forecasts
         .filter((f) => f.status !== 'Realized' && f.expectedDate <= g.targetDate)
         .reduce((acc, f) => acc.plus(f.remainingAmount), D(0)),
     );
     const projectedCashThroughTarget = round2(
-      D(currentCashNonRec).plus(pendingForecastsToTarget),
+      D(totalCash).plus(pendingForecastsToTarget),
     );
-    const bufferDate = endOfMonthIso(addMonthsIso(g.targetDate, 3));
+    const bufferDate = eDateIso(g.targetDate, 3);
     const reservedDebtsPlus3Months = round2(
       derivedLiabilities
         .filter(
@@ -487,48 +494,46 @@ export function computePlanningAndFlow(params: {
     };
   });
 
-  const derivedGoals: DerivedGoalRow[] = prelimGoals.map((item) => {
-    const { goal: g, paidActual, isInactive, isCompleted, isEligible, netNeed, score } = item;
+  // Sheet GOAL!G3: what each goal may take from cash and from investments.
+  // A linked fund helps only if it is an investment (cash accounts are already in free cash).
+  const claims = prelimGoals.map((item) => {
+    const { goal: g, netNeed, score, isEligible } = item;
+    const combined = g.fundingPool === 'Combined_90_Invest';
+    const linked = g.linkedAssetId ? assetById.get(g.linkedAssetId) : undefined;
+    const fund =
+      g.fundingPool === 'Linked_Asset' && linked?.liquidityTier === 'Investment_Asset'
+        ? Math.max(0, round2(D(linked.currentValue).times(0.9)))
+        : 0;
+    return {
+      score,
+      combined,
+      fund,
+      invest: isEligible ? (combined ? netNeed : Math.min(netNeed, fund)) : 0,
+      cash: isEligible ? (combined ? netNeed : Math.max(0, netNeed - fund)) : 0,
+    };
+  });
+
+  const allocate = (idx: number, cashPool: number, need: number): number => {
+    const me = claims[idx]!;
+    const ahead = claims.filter((c) => c.score < me.score);
+    const cashLeft = dMax0(ahead.reduce((a, c) => a.minus(c.cash), D(cashPool)));
+    const investLeft = dMax0(ahead.reduce((a, c) => a.minus(c.invest), D(investPool)));
+    const fromInvest = me.combined ? investLeft : Math.min(me.fund, investLeft);
+    return round2(Math.min(need, D(cashLeft).plus(fromInvest).toNumber()));
+  };
+
+  const derivedGoals: DerivedGoalRow[] = prelimGoals.map((item, idx) => {
+    const { goal: g, paidActual, isInactive, isCompleted, isEligible, netNeed } = item;
 
     let allocatedAmount = 0;
     let availablePlus3Months = 0;
 
     if (isEligible) {
-      const linkedBal = g.linkedAssetId ? (assetById.get(g.linkedAssetId)?.currentValue ?? 0) : 0;
-
-      // Prior cash consumed by strictly higher-priority goals
-      let priorCashConsumed = D(0);
-      for (const other of prelimGoals) {
-        if (other.isEligible && other.score < score) {
-          const otherLinked = other.goal.linkedAssetId
-            ? (assetById.get(other.goal.linkedAssetId)?.currentValue ?? 0)
-            : 0;
-          const cashDraw =
-            other.goal.fundingPool === 'Linked_Asset'
-              ? Math.max(0, other.netNeed - otherLinked)
-              : other.netNeed;
-          priorCashConsumed = priorCashConsumed.plus(cashDraw);
-        }
-      }
-
-      if (g.fundingPool === 'Combined_90_Invest') {
-        allocatedAmount = round2(Math.min(netNeed, Math.max(0, combined90Pool)));
-      } else if (g.fundingPool === 'Linked_Asset') {
-        const remFree = dMax0(D(freeCashPool).minus(priorCashConsumed));
-        allocatedAmount = round2(Math.min(netNeed, Math.max(0, linkedBal) + remFree));
-      } else {
-        const remFree = dMax0(D(freeCashPool).minus(priorCashConsumed));
-        allocatedAmount = round2(Math.min(netNeed, remFree));
-      }
-
+      allocatedAmount = allocate(idx, freeCashPool, netNeed);
       const forwardPool = dMax0(
         D(item.projectedCashThroughTarget).minus(item.reservedDebtsPlus3Months),
       );
-      const remForward = dMax0(D(forwardPool).minus(priorCashConsumed));
-      availablePlus3Months =
-        g.fundingPool === 'Linked_Asset'
-          ? round2(Math.min(netNeed, Math.max(0, linkedBal) + remForward))
-          : round2(Math.min(netNeed, remForward));
+      availablePlus3Months = allocate(idx, forwardPool, netNeed);
     }
 
     const remaining =
@@ -695,7 +700,7 @@ export function computePlanningAndFlow(params: {
   const overdueFcstIn = round2(
     forecasts
       .filter((f) => f.status !== 'Realized' && f.expectedDate < forwardStartMonth)
-      .reduce((a, f) => a.plus(D(f.weightedAmount).minus(f.realizedAmount)), D(0)),
+      .reduce((a, f) => a.plus(dMax0(D(f.weightedAmount).minus(f.realizedAmount))), D(0)),
   );
   const overdueDebtsOut = round2(
     derivedLiabilities
@@ -741,7 +746,7 @@ export function computePlanningAndFlow(params: {
         .filter(
           (f) => f.status !== 'Realized' && f.expectedDate >= mStart && f.expectedDate <= mEnd,
         )
-        .reduce((a, f) => a.plus(D(f.weightedAmount).minus(f.realizedAmount)), D(0)),
+        .reduce((a, f) => a.plus(dMax0(D(f.weightedAmount).minus(f.realizedAmount))), D(0)),
     );
     const opIn = salMap.get(mStart) ?? avgCoreMonthlyIncome90d;
     const debtOut = round2(
@@ -949,6 +954,9 @@ export function computePlanningAndFlow(params: {
     totalBudgetActual,
     goals: derivedGoals,
     totalFreeCashForGoals: freeCashPool,
+    unallocatedGoalCash: dMax0(
+      derivedGoals.reduce((a, g) => a.minus(g.allocatedAmount), D(freeCashPool)),
+    ),
     totalActiveGoalsCost: round2(
       derivedGoals
         .filter((g) => g.status === 'Active')

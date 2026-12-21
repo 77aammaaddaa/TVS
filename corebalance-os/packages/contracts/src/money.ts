@@ -77,6 +77,30 @@ export function addMonthsIso(isoDate: string, months: number): string {
   return target.toISOString().slice(0, 10);
 }
 
+export function addDaysIso(isoDate: string, days: number): string {
+  const base = Date.parse(isoDate.slice(0, 10) + 'T00:00:00Z');
+  return new Date(base + days * 86400_000).toISOString().slice(0, 10);
+}
+
+/** Same day-of-month N months later (Sheets EDATE), clamped to the month length. */
+export function eDateIso(isoDate: string, months: number): string {
+  const base = new Date(isoDate.slice(0, 10) + 'T00:00:00Z');
+  const y = base.getUTCFullYear();
+  const m = base.getUTCMonth() + months;
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(base.getUTCDate(), last))).toISOString().slice(0, 10);
+}
+
+/** Calendar date in Cairo (the sheet's TODAY()). */
+export function todayIso(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+}
+
 export function endOfMonthIso(isoDate: string): string {
   const base = new Date((isoDate.slice(0, 10) || '2026-01-01') + 'T00:00:00Z');
   const end = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + 1, 0));

@@ -75,7 +75,7 @@ export const DashboardPage: React.FC = () => {
         >
           <ShieldCheck size={15} />
           <span>
-            سلامة AUDT: {26 - dashboard.auditAlertsCount}/26 فحص سليم ({dashboard.auditHealthScorePct}%)
+            سلامة AUDT: {dashboard.auditChecks.length - dashboard.auditAlertsCount}/{dashboard.auditChecks.length} فحص سليم ({dashboard.auditHealthScorePct}%)
           </span>
         </Link>
       </div>

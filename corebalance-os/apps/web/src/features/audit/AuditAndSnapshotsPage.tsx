@@ -34,10 +34,10 @@ export const AuditAndSnapshotsPage: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-white flex items-center gap-2">
             <ShieldCheck size={22} className="text-emerald-400" />
-            <span>مركز الرقابة والتدقيق المالي اللحظي (26 فحصاً) ولقطات الثروة (AUDT + SNAP)</span>
+            <span>مركز الرقابة والتدقيق المالي اللحظي ({dashboard.auditChecks.length} فحصاً) ولقطات الثروة (AUDT + SNAP)</span>
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            مؤشر صحة النظام الشامل: {dashboard.auditHealthScorePct}% ({26 - dashboard.auditAlertsCount} سليم من 26)
+            مؤشر صحة النظام الشامل: {dashboard.auditHealthScorePct}% ({dashboard.auditChecks.length - dashboard.auditAlertsCount} سليم من {dashboard.auditChecks.length})
           </p>
         </div>
 
@@ -51,7 +51,7 @@ export const AuditAndSnapshotsPage: React.FC = () => {
                 : 'bg-[#0d1421] text-slate-300 border-slate-800'
             }`}
           >
-            {onlyAlerts ? 'عرض كل الـ 26 فحصاً' : `التنبيهات فقط (${dashboard.auditAlertsCount})`}
+            {onlyAlerts ? `عرض كل الـ ${dashboard.auditChecks.length} فحصاً` : `التنبيهات فقط (${dashboard.auditAlertsCount})`}
           </button>
           <button
             type="button"
@@ -65,7 +65,7 @@ export const AuditAndSnapshotsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* All 26 Live Audit Checks */}
+      {/* All Live Audit Checks */}
       <div className="rounded-3xl border border-slate-800 bg-[#0d1421] overflow-x-auto">
         <table className="w-full text-xs">
           <thead className="border-b border-slate-800 text-slate-400 bg-slate-900/50">

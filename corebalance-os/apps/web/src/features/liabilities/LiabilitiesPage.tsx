@@ -9,7 +9,7 @@ export const LiabilitiesPage: React.FC = () => {
 
   const [creditor, setCreditor] = useState('');
   const [amount, setAmount] = useState('');
-  const [dueDate, setDueDate] = useState('2026-12-30');
+  const [dueDate, setDueDate] = useState(() => new Date(Date.now() + 30 * 86400_000).toLocaleDateString('en-CA'));
   const [entityId, setEntityId] = useState('');
   const [liabilType, setLiabilType] = useState<'Debt' | 'RoSCA' | 'Commitment'>('Debt');
   const [note, setNote] = useState('');

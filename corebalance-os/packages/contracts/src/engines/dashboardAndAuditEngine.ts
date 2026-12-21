@@ -6,6 +6,7 @@ import type {
   MarketRates,
   WorkspaceSettings,
 } from '../schemas.js';
+import { dueWithin30Days, isEffectiveTx } from './ledgerEngine.js';
 import type { ComputedInvestmentPortfolio } from './investmentEngine.js';
 import type {
   DerivedAsset,
@@ -28,7 +29,12 @@ export interface PurchaseDecisionResult {
   liquidityCheckAr: string;
   runwayCheckAr: string;
   debtCheckAr: string;
-  finalVerdict: 'approved' | 'runway_warning' | 'deferred_debt' | 'rejected_deficit';
+  finalVerdict:
+    | 'approved'
+    | 'goal_funds_warning'
+    | 'runway_warning'
+    | 'deferred_debt'
+    | 'rejected_deficit';
   finalVerdictAr: string;
 }
 
@@ -126,6 +132,9 @@ export function evaluatePurchaseDecision(params: {
   derivedAssets: DerivedAsset[];
   derivedLiabilities: DerivedLiability[];
   derivedTransactions: DerivedTransaction[];
+  categories: CategoryDef[];
+  reserve30Days: boolean;
+  unallocatedGoalCash: number;
 }): PurchaseDecisionResult {
   const {
     itemName,
@@ -169,7 +178,13 @@ export function evaluatePurchaseDecision(params: {
       .reduce((acc, l) => acc.plus(l.remainingBalance), D(0)),
   );
 
-  const availableFreeCash = round2(D(scopeCash).minus(scopeUrgentDebts));
+  const reserved = params.reserve30Days
+    ? Math.max(scopeUrgentDebts, dueWithin30Days(derivedLiabilities, memberIds))
+    : scopeUrgentDebts;
+  const availableFreeCash = round2(D(scopeCash).minus(reserved));
+  const circulation = new Set(
+    params.categories.filter((c) => c.isCirculationPassThrough).map((c) => c.name.toLowerCase()),
+  );
 
   const ninetyDaysAgo = new Date(Date.parse(sysToday + 'T00:00:00Z') - 90 * 86400_000)
     .toISOString()
@@ -179,6 +194,8 @@ export function evaluatePurchaseDecision(params: {
     .filter(
       (t) =>
         t.type === 'Expense' &&
+        isEffectiveTx(t) &&
+        !circulation.has(t.category.toLowerCase()) &&
         t.transDate >= ninetyDaysAgo &&
         t.transDate <= sysToday &&
         (!memberIds || memberIds.has(t.resolvedEntityId)),
@@ -187,7 +204,7 @@ export function evaluatePurchaseDecision(params: {
 
   const monthlyBurn90d = round2(exp90.div(3));
   const postPurchaseRunwayMonths =
-    monthlyBurn90d <= 0 ? 99 : round2(dDiv(scopeCash - costAmount, monthlyBurn90d, 0));
+    monthlyBurn90d <= 0 ? 99 : round2(dDiv(availableFreeCash - costAmount, monthlyBurn90d, 0));
 
   const liquidityCheckAr =
     costAmount <= availableFreeCash
@@ -209,6 +226,10 @@ export function evaluatePurchaseDecision(params: {
   let finalVerdict: PurchaseDecisionResult['finalVerdict'] = 'approved';
   let finalVerdictAr = '🟢 معتمد للشراء بأمان مالي تام';
 
+  // Goal money is personal: warn when a personal/total purchase would eat into it
+  const usesGoalMoney =
+    (!memberIds || ent?.entityType === 'Personal') && costAmount > params.unallocatedGoalCash;
+
   if (costAmount > availableFreeCash) {
     finalVerdict = 'rejected_deficit';
     finalVerdictAr = `🛑 مرفوض (عجز في سيولة ${scopeName})`;
@@ -218,6 +239,9 @@ export function evaluatePurchaseDecision(params: {
   } else if (postPurchaseRunwayMonths < 1) {
     finalVerdict = 'runway_warning';
     finalVerdictAr = `🟠 ممكن مالياً لكن يستنزف كاش الطوارئ (الـ Runway بعد الشراء ${postPurchaseRunwayMonths.toFixed(1)} شهر)`;
+  } else if (usesGoalMoney) {
+    finalVerdict = 'goal_funds_warning';
+    finalVerdictAr = `🟡 ممكن لكن سيسحب من فلوس مخصصة للأهداف (غير المخصص: ${params.unallocatedGoalCash.toLocaleString('en-US')})`;
   }
 
   return {
@@ -239,7 +263,7 @@ export function evaluatePurchaseDecision(params: {
 }
 
 /**
- * Executive Dashboard (DASH), All 26 Live Audit Checks (AUDT), and Headless API Builder (api).
+ * Executive Dashboard (DASH), All 29 Live Audit Checks (AUDT), and Headless API Builder (api).
  */
 export function computeDashboardAndAudit(params: {
   settings: WorkspaceSettings;
@@ -276,13 +300,27 @@ export function computeDashboardAndAudit(params: {
       .filter((l) => l.status === 'Urgent' && l.liabilType !== 'Commitment')
       .reduce((a, l) => a.plus(l.remainingBalance), D(0)),
   );
-  const freeCashAvailable = round2(D(totalLiquidCash).minus(urgentDebtsTotal));
+  const reservedTotal =
+    settings.reserve30DayObligations ?? true
+      ? Math.max(urgentDebtsTotal, dueWithin30Days(derivedLiabilities))
+      : urgentDebtsTotal;
+  const freeCashAvailable = round2(D(totalLiquidCash).minus(reservedTotal));
+  const flows = derivedTransactions.filter(isEffectiveTx);
+  const circulationCats = new Set(
+    categories.filter((c) => c.isCirculationPassThrough).map((c) => c.name.toLowerCase()),
+  );
 
   const ninetyDaysAgo = new Date(Date.parse(sysToday + 'T00:00:00Z') - 90 * 86400_000)
     .toISOString()
     .slice(0, 10);
-  const totalBurn90d = derivedTransactions
-    .filter((t) => t.type === 'Expense' && t.transDate >= ninetyDaysAgo && t.transDate <= sysToday)
+  const totalBurn90d = flows
+    .filter(
+      (t) =>
+        t.type === 'Expense' &&
+        !circulationCats.has(t.category.toLowerCase()) &&
+        t.transDate >= ninetyDaysAgo &&
+        t.transDate <= sysToday,
+    )
     .reduce((a, t) => a.plus(t.amount), D(0));
   const monthlyBurnAll = round2(totalBurn90d.div(3));
   const runwayMonths =
@@ -307,7 +345,7 @@ export function computeDashboardAndAudit(params: {
 
   // Emergency Silos (3 / 6 / 12 months)
   const effectiveBurn = Math.max(1, monthlyBurnAll);
-  const emergencyCash = dMax0(freeCashAvailable);
+  const emergencyCash = dMax0(D(totalLiquidCash).minus(urgentDebtsTotal));
   const emergencySilos: EmergencySiloRow[] = (
     [
       { months: 3 as const, labelAr: 'صومعة 3 أشهر (طوارئ معيشة)', ok: '✅ مكتملة' },
@@ -349,16 +387,13 @@ export function computeDashboardAndAudit(params: {
   const charityCats = new Set(
     categories.filter((c) => c.isCharity).map((c) => c.name.toLowerCase()),
   );
-  const circulationCats = new Set(
-    categories.filter((c) => c.isCirculationPassThrough).map((c) => c.name.toLowerCase()),
-  );
   const charityGivenEgp = round2(
-    derivedTransactions
+    flows
       .filter((t) => charityCats.has(t.category.toLowerCase()))
       .reduce((a, t) => a.plus(t.amount), D(0)),
   );
   const coreIncomeTotal = round2(
-    derivedTransactions
+    flows
       .filter((t) => t.type === 'Income' && !circulationCats.has(t.category.toLowerCase()))
       .reduce((a, t) => a.plus(t.amount), D(0)),
   );
@@ -405,7 +440,7 @@ export function computeDashboardAndAudit(params: {
     : 0;
 
   // ==========================================================================
-  // ALL 26 LIVE AUDIT CHECKS (AUDT 1..26 — Exact CoreBalance 4.5.0 Parity)
+  // LIVE AUDIT CHECKS (AUDT 1..29, numbering follows the CoreBalance 4.5.0 sheet)
   // ==========================================================================
   const entityIdsSet = new Set(entities.map((e) => e.id));
 
@@ -477,6 +512,21 @@ export function computeDashboardAndAudit(params: {
       daysBetween(sysToday, a.lastAuditDate) > 90,
   ).length;
 
+  const knownCategories = new Set(categories.map((c) => c.name.toLowerCase()));
+  const c27UnknownCategories = flows.filter(
+    (t) => t.category.trim() && !knownCategories.has(t.category.toLowerCase()),
+  ).length;
+  const liquidKinds = new Set(['Cash', 'Visa', 'E_Wallet', 'Investment', 'Receivable']);
+  const c28UnclassifiedLiquid = derivedAssets.filter(
+    (a) => a.valuationMethod === 'Liquid' && !liquidKinds.has(a.liquidType),
+  ).length;
+  const badCodes = (rows: Array<{ code: string }>) =>
+    rows.filter((r) => !r.code).length +
+    rows.filter((r) => r.code).length -
+    new Set(rows.map((r) => r.code).filter(Boolean)).size;
+  const c29BadKeys =
+    badCodes(derivedAssets) + badCodes(derivedLiabilities) + badCodes(planning.goals);
+
   const goalPairs = planning.goals.map((g) => `${g.name.trim().toLowerCase()}::${g.estimatedCost}`);
   const c26DupGoals = goalPairs.length - new Set(goalPairs).size;
 
@@ -523,13 +573,16 @@ export function computeDashboardAndAudit(params: {
     mkCheck(21, 'فحص الأخطاء الحسابية عبر جميع الموديولات', c21NanScan === 0 ? 'ok' : 'critical', c21NanScan === 0 ? '✅ صفر أخطاء حسابية عبر 21 موديولاً' : `🚨 ${c21NanScan} قيمة غير رقمية`, c21NanScan, 'راجع القيم المدخلة', 'audit'),
     mkCheck(22, 'أسعار قديمة أو بدون تاريخ تسعير (>7 أيام)', c22StalePrices === 0 ? 'ok' : 'warn', c22StalePrices === 0 ? '✅ كل الأسعار محدّثة خلال 7 أيام' : `⚠️ ${c22StalePrices} أصل بسعر قديم`, c22StalePrices, 'حدّث سعر الأصل وتاريخ التسعير', 'investments'),
     mkCheck(23, 'تخصيص أهداف على الورق أكبر من الكاش المتاح', c23PaperGoalAlloc <= 0 ? 'ok' : 'warn', c23PaperGoalAlloc <= 0 ? '✅ التخصيصات في حدود السيولة' : `⚠️ زيادة ورقية بقيمة ${c23PaperGoalAlloc.toLocaleString('en-US')}`, c23PaperGoalAlloc, 'راجع وعاء التمويل وأولويات الأهداف في GOAL', 'goals'),
-    mkCheck(24, 'التزامات مستحقة خلال 7 أيام مقابل الكاش الحر', c24Near7dObligations <= freeCashAvailable ? 'ok' : 'warn', c24Near7dObligations <= freeCashAvailable ? `✅ المستحق (${c24Near7dObligations.toLocaleString('en-US')}) مغطى بالكاش الحر` : `⚠️ التزام قريب (${c24Near7dObligations.toLocaleString('en-US')}) يفوق الكاش الحر`, c24Near7dObligations, 'وفّر سيولة أو جدول الالتزام العاجل', 'liabilities'),
+    mkCheck(24, 'التزامات مستحقة خلال 7 أيام مقابل الكاش الحر', c24Near7dObligations <= totalLiquidCash ? 'ok' : 'warn', c24Near7dObligations <= totalLiquidCash ? `✅ المستحق (${c24Near7dObligations.toLocaleString('en-US')}) مغطى بالكاش` : `⚠️ التزام قريب (${c24Near7dObligations.toLocaleString('en-US')}) يفوق الكاش`, c24Near7dObligations, 'وفّر سيولة أو جدول الالتزام العاجل', 'liabilities'),
     mkCheck(25, 'مستحقات عند الغير متأخرة لأكثر من 90 يوماً', c25AgedReceivables === 0 ? 'ok' : 'warn', c25AgedReceivables === 0 ? '✅ لا توجد مستحقات راكدة >90 يوم' : `⚠️ ${c25AgedReceivables} مستحق متأخر >90 يوم`, c25AgedReceivables, 'حصّل المستحق أو خفّض نسبة اليقين/اشطبه', 'forecasts'),
     mkCheck(26, 'ازدواج الأهداف (نفس الاسم ونفس التكلفة)', c26DupGoals === 0 ? 'ok' : 'warn', c26DupGoals === 0 ? '✅ لا توجد أهداف مكررة' : `⚠️ ${c26DupGoals} هدف مكرر`, c26DupGoals, 'ادمج الأهداف المكررة أو ميز بينها', 'goals'),
+    mkCheck(27, 'فئات في الدفتر غير معرفة في الإعدادات', c27UnknownCategories === 0 ? 'ok' : 'warn', c27UnknownCategories === 0 ? '✅ كل الفئات معرفة' : `⚠️ ${c27UnknownCategories} حركة بفئة غير معرفة`, c27UnknownCategories, 'غيّر فئة الحركة أو أضف الفئة في الإعدادات', 'settings'),
+    mkCheck(28, 'حساب سائل غير مصنف', c28UnclassifiedLiquid === 0 ? 'ok' : 'warn', c28UnclassifiedLiquid === 0 ? '✅ كل الحسابات السائلة مصنفة' : `⚠️ ${c28UnclassifiedLiquid} حساب يحتاج تصنيف`, c28UnclassifiedLiquid, 'حدد نوع الحساب (كاش / فيزا / محفظة / استثمار / مستحق)', 'assets'),
+    mkCheck(29, 'أكواد ناقصة أو مكررة (أصول / ديون / أهداف)', c29BadKeys === 0 ? 'ok' : 'critical', c29BadKeys === 0 ? '✅ كل الأكواد ثابتة بلا تكرار' : `🚨 ${c29BadKeys} كود ناقص أو مكرر`, c29BadKeys, 'أعط كل سجل كوداً فريداً', 'assets'),
   ];
 
   const auditAlertsCount = auditChecks.filter((c) => c.severity !== 'ok').length;
-  const auditHealthScorePct = round2(((26 - auditAlertsCount) / 26) * 100);
+  const auditHealthScorePct = round2(((auditChecks.length - auditAlertsCount) / auditChecks.length) * 100);
 
   // Headless API Payload (Exact parity with `api` sheet tab)
   const usdRate = marketRates.usdEgp > 0 ? marketRates.usdEgp : 53.32;
@@ -545,6 +598,9 @@ export function computeDashboardAndAudit(params: {
         derivedAssets,
         derivedLiabilities,
         derivedTransactions,
+        categories,
+        reserve30Days: settings.reserve30DayObligations ?? true,
+        unallocatedGoalCash: planning.unallocatedGoalCash,
       });
       return {
         entity: row.scopeName,
@@ -553,7 +609,8 @@ export function computeDashboardAndAudit(params: {
         netWorth: row.netEquity,
         liquidCash: row.cashAndBanks,
         ipSystems: row.ipAndKnowledgeTotal,
-        runwayMonths: dec.postPurchaseRunwayMonths,
+        runwayMonths:
+          dec.monthlyBurn90d > 0 ? round2(dDiv(row.cashAndBanks, dec.monthlyBurn90d, 0)) : 99,
         debtRatio: row.debtRatio,
         netWorthUsd: round2(dDiv(row.netEquity, usdRate, 0)),
       };

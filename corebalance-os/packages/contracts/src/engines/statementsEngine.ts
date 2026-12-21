@@ -1,5 +1,5 @@
 import { D, dDiv, round2, round4 } from '../money.js';
-import type { EntityGroup, FinancialEntity } from '../schemas.js';
+import type { CategoryDef, EntityGroup, FinancialEntity } from '../schemas.js';
 import type {
   DerivedAsset,
   DerivedLiability,
@@ -63,8 +63,17 @@ export function computeFinancialStatements(params: {
   derivedAssets: DerivedAsset[];
   derivedLiabilities: DerivedLiability[];
   derivedTransactions: DerivedTransaction[];
+  categories: CategoryDef[];
 }): ComputedFinancialStatements {
   const { entities, entityGroups, derivedAssets, derivedLiabilities, derivedTransactions } = params;
+
+  // Sheet PNL excludes pass-through money ("Relation") from revenue and expense
+  const circulation = new Set(
+    params.categories.filter((c) => c.isCirculationPassThrough).map((c) => c.name.toLowerCase()),
+  );
+  const pnlTransactions = derivedTransactions.filter(
+    (t) => !circulation.has(t.category.toLowerCase()),
+  );
 
   function buildBalanceRow(
     scopeId: string,
@@ -178,8 +187,8 @@ export function computeFinancialStatements(params: {
     memberEntityIds: Set<string> | null,
   ): PnlRow {
     const txs = memberEntityIds
-      ? derivedTransactions.filter((t) => memberEntityIds.has(t.resolvedEntityId))
-      : derivedTransactions;
+      ? pnlTransactions.filter((t) => memberEntityIds.has(t.resolvedEntityId))
+      : pnlTransactions;
 
     const revenues = round2(
       txs.filter((t) => t.type === 'Income').reduce((acc, t) => acc.plus(t.amount), D(0)),

@@ -11,6 +11,7 @@ import {
 } from './investmentEngine.js';
 import {
   computeLedgerState,
+  isEffectiveTx,
   type DerivedAsset,
   type DerivedLiability,
   type DerivedTransaction,
@@ -43,7 +44,16 @@ export interface ComputedWorkbook {
   snapshots: WealthSnapshotRecord[];
 }
 
-export function getDefaultMarketRates(sysToday = '2026-12-13'): MarketRates {
+/** Date the built-in reference prices were captured. */
+export const DEFAULT_RATES_AS_OF = '2026-12-13';
+
+/**
+ * Offline reference prices. They are NOT a market feed: every entry is marked
+ * `fallback` and dated, so the audit flags them until the user updates them.
+ */
+export function getDefaultMarketRates(_sysToday?: string): MarketRates {
+  const asOf = DEFAULT_RATES_AS_OF;
+  const ref = (price: number) => ({ price, source: 'fallback' as const, updatedAt: asOf });
   const gold24kEgp = 7160;
   return {
     gold24kEgp,
@@ -57,24 +67,24 @@ export function getDefaultMarketRates(sysToday = '2026-12-13'): MarketRates {
     egx33Shariah: 6331,
     egx100: 24495,
     tickers: {
-      'CURRENCY:BTCUSD': { price: 73770, source: 'live_feed', updatedAt: sysToday },
-      'CURRENCY:QNTUSD': { price: 117.49, source: 'live_feed', updatedAt: sysToday },
-      'CURRENCY:BNBUSD': { price: 447.63, source: 'live_feed', updatedAt: sysToday },
-      'NASDAQ:NVDA': { price: 145.5, source: 'live_feed', updatedAt: sysToday },
-      'NASDAQ:INTC': { price: 55.55, source: 'live_feed', updatedAt: sysToday },
-      'NASDAQ:QQQ': { price: 643.33, source: 'live_feed', updatedAt: sysToday },
-      'GOLD:24K_EGP': { price: gold24kEgp, source: 'live_feed', updatedAt: sysToday },
-      'EGX:SWDY': { price: 114.91, source: 'fallback', updatedAt: sysToday },
-      'EGX:TMGH': { price: 88.05, source: 'fallback', updatedAt: sysToday },
-      'EGX:JUFO': { price: 22.87, source: 'fallback', updatedAt: sysToday },
+      'CURRENCY:BTCUSD': ref(73770),
+      'CURRENCY:QNTUSD': ref(117.49),
+      'CURRENCY:BNBUSD': ref(447.63),
+      'NASDAQ:NVDA': ref(145.5),
+      'NASDAQ:INTC': ref(55.55),
+      'NASDAQ:QQQ': ref(643.33),
+      'GOLD:24K_EGP': ref(gold24kEgp),
+      'EGX:SWDY': ref(114.91),
+      'EGX:TMGH': ref(88.05),
+      'EGX:JUFO': ref(22.87),
     },
-    updatedAt: `${sysToday}T12:00:00Z`,
+    updatedAt: `${asOf}T12:00:00Z`,
   };
 }
 
 /**
  * Pure Reactive Workbook Engine
- * Evaluates all 13 financial domain modules (22 Sheet Tabs + 26 Audit Checks) deterministically.
+ * Evaluates all 13 financial domain modules (22 Sheet Tabs + 29 Audit Checks) deterministically.
  */
 export function computeFullWorkbook(
   rawData: WorkspaceRawData,
@@ -98,6 +108,9 @@ export function computeFullWorkbook(
     urgentDebtDays: settings.urgentDebtDays,
   });
 
+  // Flows (P&L, budgets, goals, forecasts) ignore reversed pairs
+  const flowTransactions = derivedTransactions.filter(isEffectiveTx);
+
   // 3. Investments (INVST + INVLOG)
   const investments = computeInvestmentPortfolio({
     holdings: rawData.investmentHoldings,
@@ -114,7 +127,8 @@ export function computeFullWorkbook(
     entityGroups: rawData.entityGroups,
     derivedAssets,
     derivedLiabilities,
-    derivedTransactions,
+    derivedTransactions: flowTransactions,
+    categories: rawData.categories,
   });
 
   // 5. Planning, Budgets, Waterfall Goals & Cash Flow Reconciliation (BUDG + GOAL + FCST + FLOW)
@@ -125,7 +139,7 @@ export function computeFullWorkbook(
     computedSveAssets: sveAssets,
     derivedAssets,
     derivedLiabilities,
-    derivedTransactions,
+    derivedTransactions: flowTransactions,
     budgetCeilings: rawData.budgetCeilings,
     goals: rawData.goals,
     forecastItems: rawData.forecastItems,
@@ -133,7 +147,7 @@ export function computeFullWorkbook(
     actualEqtyLiquidTotal: statements.totalPortfolioRow.liquidTotal,
   });
 
-  // 6. Executive Dashboard, Zakat Guard, Silos, All 26 Live Audit Checks & Headless API
+  // 6. Executive Dashboard, Zakat Guard, Silos, All 29 Live Audit Checks & Headless API
   const dashboard = computeDashboardAndAudit({
     settings,
     entities: rawData.entities,
@@ -183,5 +197,8 @@ export function runPurchaseDecisionOnWorkbook(
     derivedAssets: workbook.assets,
     derivedLiabilities: workbook.liabilities,
     derivedTransactions: workbook.transactions,
+    categories: workbook.categories,
+    reserve30Days: workbook.settings.reserve30DayObligations ?? true,
+    unallocatedGoalCash: workbook.planning.unallocatedGoalCash,
   });
 }

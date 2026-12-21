@@ -83,18 +83,23 @@ export function computeInvestmentPortfolio(params: {
   const costByHolding = new Map<string, ReturnType<typeof D>>();
   let realizedPnlAcc = D(0);
 
-  for (const ord of orders) {
+  const chronological = [...orders].sort((a, b) => a.orderDate.localeCompare(b.orderDate));
+  for (const ord of chronological) {
     const q = D(ord.quantity);
     const amtEgp = D(ord.amountBaseEgp);
     const costSold = D(ord.costBasisSoldEgp);
 
     if (ord.orderType === 'Sell') {
-      qtyByHolding.set(ord.holdingId, (qtyByHolding.get(ord.holdingId) ?? D(0)).minus(q));
-      costByHolding.set(
-        ord.holdingId,
-        (costByHolding.get(ord.holdingId) ?? D(0)).minus(costSold.gt(0) ? costSold : amtEgp),
-      );
-      realizedPnlAcc = realizedPnlAcc.plus(amtEgp.minus(costSold));
+      const heldQty = qtyByHolding.get(ord.holdingId) ?? D(0);
+      const heldCost = costByHolding.get(ord.holdingId) ?? D(0);
+      // No explicit cost: remove the average cost of the units sold
+      let removed = costSold;
+      if (!removed.gt(0) && heldQty.gt(0)) {
+        removed = heldCost.times(q.gt(heldQty) ? heldQty : q).div(heldQty).round(2);
+      }
+      qtyByHolding.set(ord.holdingId, heldQty.minus(q));
+      costByHolding.set(ord.holdingId, heldCost.minus(removed));
+      realizedPnlAcc = realizedPnlAcc.plus(amtEgp.minus(removed));
     } else if (ord.orderType === 'Dividend') {
       realizedPnlAcc = realizedPnlAcc.plus(amtEgp);
     } else {
@@ -118,15 +123,24 @@ export function computeInvestmentPortfolio(params: {
       liveUnitPrice = h.manualPrice && h.manualPrice > 0 ? h.manualPrice : 1;
       effectivePriceSource = 'live_feed';
       effectiveLastPricedDate = sysToday;
-    } else if (feed && feed.price > 0) {
-      liveUnitPrice = feed.price;
-      effectivePriceSource = feed.source;
-      if (feed.source === 'live_feed') {
-        effectiveLastPricedDate = feed.updatedAt.slice(0, 10) || sysToday;
+    } else {
+      // Newest real price wins; built-in fallback prices only fill the gaps
+      const hasManual = (h.manualPrice ?? 0) > 0;
+      const feedDate = feed?.updatedAt.slice(0, 10) ?? '';
+      const feedIsReal = !!feed && feed.price > 0 && feed.source !== 'fallback';
+      const manualIsNewer = hasManual && (h.lastPricedDate ?? '') > feedDate;
+      if (feedIsReal && !manualIsNewer) {
+        liveUnitPrice = feed!.price;
+        effectivePriceSource = feed!.source;
+        effectiveLastPricedDate = feedDate || null;
+      } else if (hasManual) {
+        liveUnitPrice = h.manualPrice!;
+        effectivePriceSource = h.priceSource === 'fallback' ? 'fallback' : 'manual';
+      } else if (feed && feed.price > 0) {
+        liveUnitPrice = feed.price;
+        effectivePriceSource = 'fallback';
+        effectiveLastPricedDate = feedDate || null;
       }
-    } else if (h.manualPrice !== null && h.manualPrice !== undefined && h.manualPrice > 0) {
-      liveUnitPrice = h.manualPrice;
-      effectivePriceSource = h.priceSource === 'fallback' ? 'fallback' : 'manual';
     }
 
     const fxMultiplier =

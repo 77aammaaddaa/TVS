@@ -5,7 +5,7 @@
   "description": "CoreBalance OS v5.0 — Multi-Tenant Multi-Entity Financial & Wealth SaaS Platform (EcoFin Pro Architecture)",
   "type": "module",
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.0.0 <25.0.0"
   },
   "workspaces": [
     "packages/*",

@@ -1,3 +1,4 @@
+import { todayIso } from '../money.js';
 import type { CategoryDef, CurrencyCode, WorkspaceRawData } from '../schemas.js';
 
 export function buildDefaultCategories(): CategoryDef[] {
@@ -24,7 +25,7 @@ export function buildDefaultCategories(): CategoryDef[] {
 export function buildCleanWorkspaceData(
   workspaceId: string,
   baseCurrency: CurrencyCode = 'EGP',
-  sysToday = '2026-12-13',
+  sysToday = todayIso(),
 ): WorkspaceRawData {
   const year = sysToday.slice(0, 4);
   return {
@@ -38,6 +39,8 @@ export function buildCleanWorkspaceData(
       stalePriceDays: 7,
       staleAuditDays: 90,
       urgentDebtDays: 10,
+      reserve30DayObligations: true,
+      sysTodayPinned: false,
       livingBaselineMonthly: 8000,
       strategicHorizonMonths: 18,
       salaryForecast: {
@@ -77,7 +80,7 @@ export function buildCleanWorkspaceData(
 
 /**
  * Commercial Demo Sandbox Dataset
- * Exercises every single commercial feature across all 13 financial modules & 26 Audit Checks
+ * Exercises every single commercial feature across all 13 financial modules & 29 Audit Checks
  * using realistic generic entrepreneur data (Personal + SaaS Studio + E-Commerce Brand under a Holding Group).
  */
 export function buildCommercialDemoData(
@@ -96,6 +99,8 @@ export function buildCommercialDemoData(
       stalePriceDays: 7,
       staleAuditDays: 90,
       urgentDebtDays: 10,
+      reserve30DayObligations: true,
+      sysTodayPinned: false,
       livingBaselineMonthly: 12000,
       strategicHorizonMonths: 18,
       salaryForecast: {

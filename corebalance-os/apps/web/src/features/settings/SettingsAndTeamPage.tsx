@@ -7,7 +7,9 @@ export const SettingsAndTeamPage: React.FC = () => {
   const { workbook, refreshWorkbook } = useWorkbook();
 
   // Settings
-  const [sysToday, setSysToday] = useState('2026-12-13');
+  const [sysToday, setSysToday] = useState(() => new Date().toLocaleDateString('en-CA'));
+  const [pinDate, setPinDate] = useState(false);
+  const [reserve30, setReserve30] = useState(true);
   const [baseSalary, setBaseSalary] = useState('0');
 
   // New Entity Group & Entity
@@ -36,6 +38,8 @@ export const SettingsAndTeamPage: React.FC = () => {
   useEffect(() => {
     if (workbook) {
       setSysToday(workbook.settings.sysToday);
+      setPinDate(Boolean(workbook.settings.sysTodayPinned));
+      setReserve30(workbook.settings.reserve30DayObligations ?? true);
       setBaseSalary(String(workbook.settings.salaryForecast.baseAmount));
     }
     api
@@ -50,6 +54,8 @@ export const SettingsAndTeamPage: React.FC = () => {
     e.preventDefault();
     await api.updateSettings({
       sysToday,
+      sysTodayPinned: pinDate,
+      reserve30DayObligations: reserve30,
       salaryForecast: {
         ...workbook.settings.salaryForecast,
         baseAmount: Number(baseSalary) || 0,
@@ -131,8 +137,17 @@ export const SettingsAndTeamPage: React.FC = () => {
             type="date"
             value={sysToday}
             onChange={(e) => setSysToday(e.target.value)}
-            className="w-full rounded-xl bg-slate-900 border border-amber-500/30 px-3 py-2 text-white num-mono"
+            disabled={!pinDate}
+            className="w-full rounded-xl bg-slate-900 border border-amber-500/30 px-3 py-2 text-white num-mono disabled:opacity-60"
           />
+          <label className="mt-2 flex items-center gap-2 text-slate-400">
+            <input type="checkbox" checked={pinDate} onChange={(e) => setPinDate(e.target.checked)} />
+            تثبيت التاريخ (بدونها يتبع تاريخ اليوم)
+          </label>
+          <label className="mt-1 flex items-center gap-2 text-slate-400">
+            <input type="checkbox" checked={reserve30} onChange={(e) => setReserve30(e.target.checked)} />
+            حجز التزامات 30 يوم قبل حساب الكاش الحر
+          </label>
         </div>
         <div>
           <label className="block text-slate-400 mb-1">راتب/دخل الأساس الشهري لتوقعات FCST</label>

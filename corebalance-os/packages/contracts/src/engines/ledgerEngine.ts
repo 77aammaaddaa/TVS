@@ -54,6 +54,31 @@ export interface DerivedLiability extends LiabilityRecord {
   isOverpaid: boolean;
 }
 
+/** A reversed entry and its reversal cancel out: neither counts as a flow. */
+export function isEffectiveTx(t: {
+  reversalOfTxId?: string | null;
+  reversedByTxId?: string | null;
+}): boolean {
+  return !t.reversalOfTxId && !t.reversedByTxId;
+}
+
+/** Money already owed within 30 days (sheet GOAL!N1 + urgent debts). */
+export function dueWithin30Days(
+  liabilities: DerivedLiability[],
+  memberIds: Set<string> | null = null,
+): number {
+  return round2(
+    liabilities
+      .filter(
+        (l) =>
+          l.remainingBalance > 0 &&
+          l.daysRemaining <= 30 &&
+          (!memberIds || memberIds.has(l.entityId)),
+      )
+      .reduce((acc, l) => acc.plus(l.remainingBalance), D(0)),
+  );
+}
+
 /**
  * Pure Derived Ledger Engine (ASST + LOG + DEBT)
  * Zero mutable balances, zero personal asset codes (no hardcoded A06/A08).
@@ -205,7 +230,7 @@ export function computeLedgerState(params: {
   // 4. Derive Liabilities (DEBT!A1:K1)
   const paidByLiability = new Map<string, ReturnType<typeof D>>();
   for (const tx of derivedTransactions) {
-    if (tx.liabilityId && tx.type === 'Expense') {
+    if (tx.liabilityId && tx.type === 'Expense' && isEffectiveTx(tx)) {
       paidByLiability.set(
         tx.liabilityId,
         (paidByLiability.get(tx.liabilityId) ?? D(0)).plus(tx.amount),

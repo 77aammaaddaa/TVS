@@ -53,7 +53,7 @@ export const AppShell: React.FC = () => {
   const [txToAssetId, setTxToAssetId] = useState('');
   const [txAmount, setTxAmount] = useState('');
   const [txCategory, setTxCategory] = useState('');
-  const [txDate, setTxDate] = useState('2026-12-13');
+  const [txDate, setTxDate] = useState(() => new Date().toLocaleDateString('en-CA'));
   const [txLiabilityId, setTxLiabilityId] = useState('');
   const [txGoalId, setTxGoalId] = useState('');
   const [txNote, setTxNote] = useState('');

@@ -119,7 +119,7 @@ export const MigrationStudioPage: React.FC = () => {
             <Sparkles size={24} className="text-emerald-400 mb-3" />
             <h2 className="font-bold text-white text-base">1. تحميل بيانات التجربة التجارية (Demo Sandbox)</h2>
             <p className="text-xs text-slate-400 mt-2 leading-relaxed">
-              يحقن نموذج رائد أعمال متكامل (محفظة شخصية + شركة تقنية + متجر إلكتروني تحت مجموعة قابضة) لاختبار جميع الميزات والـ 26 فحص تدقيق.
+              يحقن نموذج رائد أعمال متكامل (محفظة شخصية + شركة تقنية + متجر إلكتروني تحت مجموعة قابضة) لاختبار جميع الميزات والـ 29 فحص تدقيق.
             </p>
           </div>
           <button

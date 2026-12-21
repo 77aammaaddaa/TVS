@@ -16,12 +16,12 @@ describe('CoreBalance OS v5.0 Pure Workbook Engine (100% CoreBalance 4.5.0 Parit
     expect(wb.statements.totalPortfolioRow.netEquity).toBe(0);
     expect(wb.planning.reconciliationBridge.isReconciled).toBe(true);
     expect(wb.planning.reconciliationBridge.reconciliationVariance).toBe(0);
-    expect(wb.dashboard.auditChecks).toHaveLength(26);
+    expect(wb.dashboard.auditChecks).toHaveLength(29);
     expect(wb.dashboard.auditAlertsCount).toBe(0);
     expect(wb.dashboard.auditHealthScorePct).toBe(100);
   });
 
-  it('computes commercial demo dataset with balanced EQTY, 0.00 cashflow bridge variance, and 26 passing audit checks', () => {
+  it('computes commercial demo dataset with balanced EQTY, 0.00 cashflow bridge variance, and 29 passing audit checks', () => {
     const demo = buildCommercialDemoData('ws-demo', 'EGP', '2026-12-13');
     const wb = computeFullWorkbook(demo);
 
@@ -45,8 +45,8 @@ describe('CoreBalance OS v5.0 Pure Workbook Engine (100% CoreBalance 4.5.0 Parit
     expect(g1?.allocatedAmount).toBe(45000);
     expect(g1?.progressPct).toBe(1);
 
-    // 5. All 26 audit checks pass on demo data
-    expect(wb.dashboard.auditChecks).toHaveLength(26);
+    // 5. All 29 audit checks pass on demo data
+    expect(wb.dashboard.auditChecks).toHaveLength(29);
     expect(wb.dashboard.auditAlertsCount).toBe(0);
 
     // 6. Purchase Decision Calculator approves safe purchase & rejects deficit purchase

@@ -1,3 +1,4 @@
+import { todayIso } from './money.js';
 import { z } from 'zod';
 import { MEMBER_ROLES, MODULE_KEYS, PERMISSION_KEYS, PLAN_CODES } from './permissions.js';
 
@@ -276,12 +277,16 @@ export const SalaryForecastConfigSchema = z.object({
 export const WorkspaceSettingsSchema = z.object({
   baseCurrency: CurrencyCodeSchema.default('EGP'),
   fiscalYearStart: IsoDateSchema.default('2026-01-01'),
-  sysToday: IsoDateSchema.default('2026-12-13'),
+  sysToday: IsoDateSchema.default(() => todayIso()),
   zakatGoldGrams: z.number().positive().default(85),
   zakatRate: z.number().min(0).max(1).default(0.025),
   stalePriceDays: z.number().int().positive().default(7),
   staleAuditDays: z.number().int().positive().default(90),
   urgentDebtDays: z.number().int().positive().default(10),
+  // Sheet GOAL!N2: keep money for everything due within 30 days before calling it free
+  reserve30DayObligations: z.boolean().default(true),
+  // false = follow the real calendar (sheet =TODAY()); true = keep sysToday as entered
+  sysTodayPinned: z.boolean().default(false),
   livingBaselineMonthly: z.number().min(0).default(7000),
   strategicHorizonMonths: z.number().int().min(1).max(120).default(20),
   salaryForecast: SalaryForecastConfigSchema.default({}),
@@ -598,7 +603,7 @@ export interface MarketRates {
     string,
     {
       price: number;
-      source: 'live_feed' | 'fallback';
+      source: 'live_feed' | 'manual' | 'fallback';
       updatedAt: string;
     }
   >;
