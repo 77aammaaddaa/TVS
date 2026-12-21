@@ -346,6 +346,15 @@ class PlatformStore {
       const authClient = createAuthClient();
       const admin = supabaseAdmin(meta);
 
+      const { data: existingWs } = await admin
+        .from('workspaces')
+        .select('id')
+        .eq('slug', slugNorm)
+        .maybeSingle();
+      if (existingWs) {
+        throw Errors.validation('معرف المساحة (Slug) محجوز، اختر معرفاً آخر.');
+      }
+
       const { data: createdAuth, error: createErr } = await admin.auth.admin.createUser({
         email: emailNorm,
         password: input.password,
@@ -431,10 +440,13 @@ class PlatformStore {
 
       if (input.licenseKey && token) {
         const userDb = supabaseForRequest(token, wsId, meta);
-        await userDb.rpc('activate_workspace_license', {
+        const { error: licErr } = await userDb.rpc('activate_workspace_license', {
           p_license_key: input.licenseKey,
           p_workspace_id: wsId,
         });
+        if (licErr) {
+          throw Errors.validation(licErr.message);
+        }
       }
 
       const principal = await this.resolvePrincipalFromToken(token);

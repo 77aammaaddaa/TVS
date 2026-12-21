@@ -60,9 +60,10 @@ export function supabaseForRequest(
 
 export function supabaseAdmin(meta?: RequestMeta): SupabaseClient {
   const env = getEnv();
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = {
+    'user-agent': 'corebalance-os-api/5.0 (server)',
+  };
   if (meta?.ip) headers['x-forwarded-for'] = meta.ip;
-  if (meta?.userAgent) headers['user-agent'] = meta.userAgent;
   if (meta?.requestId) headers['x-request-id'] = meta.requestId;
 
   return createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
