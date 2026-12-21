@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   buildCleanWorkspaceData,
+  todayIso,
   buildCommercialDemoData,
   computeFullWorkbook,
   getDefaultMarketRates,
@@ -141,6 +142,7 @@ async function fetchWorkspaceRawWithClient(
       ...(storedSettings.salaryForecast ?? {}),
     },
   };
+  if (!settings.sysTodayPinned) settings.sysToday = todayIso();
 
   const entityGroups: EntityGroup[] = ((grpRes.data ?? []) as Row[]).map((r) => ({
     id: asStr(r.id),
@@ -392,7 +394,7 @@ export const supabaseRepository = {
       current.gold18kEgp = Math.round(gold24kEgp * 0.75);
       current.tickers['GOLD:24K_EGP'] = {
         price: gold24kEgp,
-        source: 'live_feed',
+        source: 'manual',
         updatedAt: now.slice(0, 10),
       };
     }
@@ -402,7 +404,7 @@ export const supabaseRepository = {
     if (ticker) {
       current.tickers[ticker] = {
         price,
-        source: 'live_feed',
+        source: 'manual',
         updatedAt: now.slice(0, 10),
       };
     }
@@ -740,7 +742,7 @@ export const supabaseRepository = {
       code = `A${String((count ?? 0) + 1).padStart(2, '0')}`;
     }
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIso();
     const rec: SVEAssetRecord = {
       id,
       code,
@@ -761,7 +763,9 @@ export const supabaseRepository = {
       lastAuditDate: input.lastAuditDate ?? today,
       assetState: input.assetState ?? 'Active',
       ifrsLevel: input.ifrsLevel ?? 'L1',
-      certaintyPct: input.certaintyPct ?? 1,
+      certaintyPct:
+        input.certaintyPct ??
+        (input.liquidType !== 'Receivable' ? 1 : /جمعي|rosca/i.test(input.name) ? 0.95 : 0.85),
       expectedCollectionDate: input.expectedCollectionDate ?? null,
       note: input.note ?? '',
     };

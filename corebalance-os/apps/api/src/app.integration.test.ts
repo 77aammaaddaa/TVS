@@ -136,7 +136,7 @@ describe('CoreBalance OS v5.0 Multi-Tenant API & EcoFin Pro Invariants', () => {
       .set('x-workspace-id', wsId);
     expect(demoRes.status).toBe(200);
     expect(demoRes.body.data.planning.reconciliationBridge.reconciliationVariance).toBe(0);
-    expect(demoRes.body.data.dashboard.auditChecks).toHaveLength(26);
+    expect(demoRes.body.data.dashboard.auditChecks).toHaveLength(29);
 
     // Issue Headless API Key and verify external read-only snapshot
     const keyRes = await request(app)

@@ -26,6 +26,7 @@ import {
 } from '../middleware/auth.js';
 import { platformStore } from '../services/platformStore.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { Errors } from '../utils/errors.js';
 
 export const workbookRouter = Router();
 
@@ -241,6 +242,19 @@ workbookRouter.post(
   requirePermission('investments.write'),
   asyncHandler(async (req, res) => {
     const input = InvestmentOrderInputSchema.parse(req.body);
+    if (input.orderType === 'Sell') {
+      const wb = await platformStore.getComputedWorkbook(
+        req.accessToken!,
+        req.activeWorkspace!.id,
+        req.requestMeta,
+      );
+      const holding = wb.investments.holdings.find((h) => h.id === input.holdingId);
+      if (holding && input.quantity > holding.netQuantity) {
+        throw Errors.validation(
+          `لا يمكن بيع ${input.quantity} وأنت تملك ${holding.netQuantity} فقط.`,
+        );
+      }
+    }
     const rec = await platformStore.postInvestmentOrder(
       req.accessToken!,
       req.principal!,

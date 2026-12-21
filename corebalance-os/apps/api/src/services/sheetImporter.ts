@@ -6,6 +6,29 @@ import {
 } from '@corebalance/contracts';
 import { Errors } from '../utils/errors.js';
 
+/** RFC-4180 style split: quoted fields may hold the delimiter and doubled quotes. */
+function splitCsvLine(line: string, delimiter: string): string[] {
+  const out: string[] = [];
+  let field = '';
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (quoted) {
+      if (ch === '"' && line[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else if (ch === '"') quoted = false;
+      else field += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === delimiter) {
+      out.push(field.trim());
+      field = '';
+    } else field += ch;
+  }
+  out.push(field.trim());
+  return out;
+}
+
 /**
  * Parses Monefy CSV export (`date,account,category,amount,currency,converted amount,currency,description`)
  * or CoreBalance JSON backup into a full isolated `WorkspaceRawData` structure.
@@ -25,17 +48,23 @@ export function parseMonefyCsvToWorkspace(
     throw Errors.validation('ملف الـ CSV فارغ أو لا يحتوي على صفوف بيانات.');
   }
 
+  const delimiter = lines[0]!.includes(';') ? ';' : ',';
   const personalEntity = base.entities[0]!;
   const assetByName = new Map<string, string>();
   const catNames = new Set(base.categories.map((c) => c.name.toLowerCase()));
 
   // Skip header line
   for (let i = 1; i < lines.length; i++) {
-    const cols = lines[i]!.split(/[;,]/).map((s) => s.replace(/^"|"$/g, '').trim());
+    const cols = splitCsvLine(lines[i]!, delimiter);
     if (cols.length < 4) continue;
 
     const [rawDate = '', rawAccount = 'Cash', rawCategory = 'General', rawAmount = '0', , , , rawDesc = ''] = cols;
-    const parsedNum = Number(rawAmount.replace(/[^\d.-]/g, ''));
+    // `;` exports may use a decimal comma (12,50); otherwise commas group thousands
+    const amountText =
+      delimiter === ';' && /,\d{1,2}$/.test(rawAmount) && !rawAmount.includes('.')
+        ? rawAmount.replace(',', '.')
+        : rawAmount;
+    const parsedNum = Number(amountText.replace(/[^\d.-]/g, ''));
     if (!Number.isFinite(parsedNum) || parsedNum === 0) continue;
 
     // Normalize DD/MM/YYYY or YYYY-MM-DD

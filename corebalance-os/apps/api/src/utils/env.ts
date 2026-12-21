@@ -34,6 +34,7 @@ export function getEnv(): Env {
 
 export function isSupabaseConfigured(): boolean {
   const env = getEnv();
+  if (env.NODE_ENV === 'test') return false;
   return Boolean(
     env.SUPABASE_URL &&
       env.SUPABASE_ANON_KEY &&

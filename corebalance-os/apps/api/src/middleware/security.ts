@@ -15,6 +15,12 @@ export function corsAllowListMiddleware(originsCsv: string): RequestHandler {
       .map((s) => s.trim())
       .filter(Boolean),
   );
+  if (process.env.VERCEL_URL) {
+    allowed.add(`https://${process.env.VERCEL_URL.trim()}`);
+  }
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    allowed.add(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL.trim()}`);
+  }
   return cors({
     origin: (origin, cb) => {
       if (!origin || allowed.has(origin) || allowed.has('*')) {

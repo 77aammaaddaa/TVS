@@ -1,9 +1,4 @@
 -- ============================================================================
--- CoreBalance OS v5.0 — FULL ONE-SHOT SUPABASE DATABASE SETUP
--- Run this entire file in Supabase SQL Editor on a fresh project.
--- ============================================================================
-
--- ============================================================================
 -- CoreBalance OS v5.0 — Baseline Schema, Multi-Tenant RLS, & Role Grants
 -- Architecture: EcoFin Pro Standards + Supabase Postgres Best Practices
 -- ============================================================================
@@ -1301,3 +1296,24 @@ ON CONFLICT (code) DO UPDATE SET
   max_members = EXCLUDED.max_members,
   max_monthly_tx = EXCLUDED.max_monthly_tx,
   enabled_modules = EXCLUDED.enabled_modules;
+
+-- ============================================================================
+-- Seed Initial Commercial Licenses & Platform Welcome Announcement
+-- ============================================================================
+
+INSERT INTO public.licenses (license_key, plan_code, status, partner_code, notes)
+VALUES
+  ('CBOS-FOUNDER-2026-PRO1', 'LIFETIME', 'ACTIVE', 'DIRECT', 'ترخيص مؤسسين مدى الحياة جاهز للتجربة'),
+  ('CBOS-ENTR-2026-DEMO', 'ENTREPRENEUR', 'ACTIVE', 'TVS', 'باقة رواد الأعمال وتعدد الكيانات')
+ON CONFLICT (license_key) DO NOTHING;
+
+INSERT INTO public.announcements (id, title, body, severity, is_active)
+VALUES (
+  '00000000-0000-0000-0000-000000000001',
+  'مرحباً بك في منصة CoreBalance OS v5.0 التجارية',
+  'تم تفعيل محرك التقييم الذكي SVE 4.5 ومركز الرقابة المالي بـ 26 فحصاً لحظياً وعزل كامل للمساحات والكيانات على Supabase PostgreSQL.',
+  'info',
+  true
+)
+ON CONFLICT (id) DO NOTHING;
+

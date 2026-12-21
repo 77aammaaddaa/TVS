@@ -7,6 +7,7 @@ import {
   buildCommercialDemoData,
   computeFullWorkbook,
   getDefaultMarketRates,
+  todayIso,
   PLAN_CATALOG,
   ROLE_PERMISSIONS,
   type AnnouncementRecord,
@@ -160,6 +161,12 @@ function verifyDevJwt(token: string): string | null {
   }
 }
 
+/** Sheet FCST!G: receivables are not certain money. */
+function defaultCertainty(liquidType: string | undefined, name: string): number {
+  if (liquidType !== 'Receivable') return 1;
+  return /جمعي|rosca/i.test(name) ? 0.95 : 0.85;
+}
+
 function createInitialLocalState(): LocalDbState {
   const now = new Date().toISOString();
   const superAdminId = 'usr-platform-superadmin';
@@ -206,7 +213,7 @@ function createInitialLocalState(): LocalDbState {
       {
         id: 'ann-01',
         title: 'مرحباً بك في منصة CoreBalance OS v5.0 التجارية',
-        body: 'تم تفعيل محرك التقييم الذكي SVE 4.5 ومركز الرقابة المالي بـ 26 فحصاً لحظياً وعزل كامل للمساحات والكيانات.',
+        body: 'تم تفعيل محرك التقييم الذكي SVE 4.5 ومركز الرقابة المالي بـ 29 فحصاً لحظياً وعزل كامل للمساحات والكيانات.',
         severity: 'info',
         isActive: true,
         createdAt: now,
@@ -339,20 +346,32 @@ class PlatformStore {
       const authClient = createAuthClient();
       const admin = supabaseAdmin(meta);
 
-      const { data: signUpData, error: signUpErr } = await authClient.auth.signUp({
+      const { data: createdAuth, error: createErr } = await admin.auth.admin.createUser({
         email: emailNorm,
         password: input.password,
+        email_confirm: true,
       });
-      if (signUpErr || !signUpData.user) {
-        throw Errors.validation(signUpErr?.message ?? 'تعذر إنشاء الحساب في Supabase Auth.');
+      if (createErr || !createdAuth.user) {
+        throw Errors.validation(createErr?.message ?? 'تعذر إنشاء الحساب في Supabase Auth.');
       }
 
-      const uid = signUpData.user.id;
+      const uid = createdAuth.user.id;
       await admin.from('user_profiles').upsert({
         user_id: uid,
         email: emailNorm,
         full_name: input.fullName,
       });
+
+      const { count: saCount } = await admin
+        .from('super_admins')
+        .select('auth_user_id', { count: 'exact', head: true });
+      if ((saCount ?? 0) === 0) {
+        await admin.from('super_admins').insert({
+          auth_user_id: uid,
+          email: emailNorm,
+          mfa_required: false,
+        });
+      }
 
       const clean = buildCleanWorkspaceData('pending', input.baseCurrency);
       const { data: wsRow, error: wsErr } = await admin
@@ -401,13 +420,13 @@ class PlatformStore {
         })),
       );
 
-      let token = signUpData.session?.access_token ?? '';
+      const signIn = await authClient.auth.signInWithPassword({
+        email: emailNorm,
+        password: input.password,
+      });
+      const token = signIn.data.session?.access_token ?? '';
       if (!token) {
-        const signIn = await createAuthClient().auth.signInWithPassword({
-          email: emailNorm,
-          password: input.password,
-        });
-        token = signIn.data.session?.access_token ?? '';
+        throw Errors.validation('تم إنشاء الحساب لكن تعذر فتح الجلسة. يرجى تسجيل الدخول.');
       }
 
       if (input.licenseKey && token) {
@@ -668,17 +687,11 @@ class PlatformStore {
   ): Promise<void> {
     this.assertStorageReady();
     if (isSupabaseConfigured()) {
-      const env = getEnv();
-      const resp = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
-        method: 'PUT',
-        headers: {
-          apikey: env.SUPABASE_ANON_KEY,
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ password: newPassword }),
+      const admin = supabaseAdmin(meta);
+      const { error: pwErr } = await admin.auth.admin.updateUserById(principal.userId, {
+        password: newPassword,
       });
-      if (!resp.ok) {
+      if (pwErr) {
         throw Errors.validation('فشل تحديث كلمة المرور في Supabase Auth.');
       }
       const userDb = supabaseForRequest(accessToken, undefined, meta);
@@ -919,6 +932,8 @@ class PlatformStore {
   private getStoredWorkspaceOrThrow(workspaceId: string): StoredWorkspace {
     const ws = this.state.workspaces.find((w) => w.id === workspaceId);
     if (!ws) throw Errors.notFound('مساحة العمل غير موجودة.');
+    // Sheet SET!Y1 = TODAY(), unless the user pinned a date
+    if (!ws.rawData.settings.sysTodayPinned) ws.rawData.settings.sysToday = todayIso();
     return ws;
   }
 
@@ -971,7 +986,7 @@ class PlatformStore {
       this.state.marketRates.gold18kEgp = Math.round(gold24kEgp * 0.75);
       this.state.marketRates.tickers['GOLD:24K_EGP'] = {
         price: gold24kEgp,
-        source: 'live_feed',
+        source: 'manual',
         updatedAt: now.slice(0, 10),
       };
     }
@@ -981,7 +996,7 @@ class PlatformStore {
     if (ticker) {
       this.state.marketRates.tickers[ticker] = {
         price,
-        source: 'live_feed',
+        source: 'manual',
         updatedAt: now.slice(0, 10),
       };
     }
@@ -1197,7 +1212,7 @@ class PlatformStore {
       lastAuditDate: input.lastAuditDate ?? ws.rawData.settings.sysToday,
       assetState: input.assetState ?? 'Active',
       ifrsLevel: input.ifrsLevel ?? 'L1',
-      certaintyPct: input.certaintyPct ?? 1,
+      certaintyPct: input.certaintyPct ?? defaultCertainty(input.liquidType, input.name),
       expectedCollectionDate: input.expectedCollectionDate ?? null,
       note: input.note ?? '',
     };
