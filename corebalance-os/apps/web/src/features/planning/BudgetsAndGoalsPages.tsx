@@ -8,10 +8,38 @@ export const BudgetsPage: React.FC = () => {
   const [category, setCategory] = useState('');
   const [entityId, setEntityId] = useState('');
   const [monthlyCeiling, setMonthlyCeiling] = useState('');
+  const [selectedMonth, setSelectedMonth] = useState('');
 
   if (!workbook) return null;
   const cur = workbook.settings.baseCurrency;
   const { planning } = workbook;
+  const reviewMonth = selectedMonth || planning.budgetMonth;
+  const isHistorical = reviewMonth !== planning.budgetMonth;
+
+  // ERR-52 (BUDG!J1): compute historical month actuals on the fly when reviewing another YYYY-MM
+  const displayedBudgets = !isHistorical
+    ? planning.budgets
+    : planning.budgets.map((b) => {
+        const actualSpent = workbook.transactions
+          .filter(
+            (t) =>
+              t.type === 'Expense' &&
+              !t.reversalOfTxId &&
+              !t.reversedByTxId &&
+              t.category === b.category &&
+              t.resolvedEntityId === b.entityId &&
+              t.transDate.startsWith(reviewMonth),
+          )
+          .reduce((acc, t) => acc + t.amount, 0);
+        const remaining = Number((b.monthlyCeiling - actualSpent).toFixed(2));
+        const utilizationPct = b.monthlyCeiling > 0 ? actualSpent / b.monthlyCeiling : 0;
+        let statusTextAr = '✅ آمن';
+        if (b.monthlyCeiling === 0) statusTextAr = actualSpent > 0 ? '🚨 غير مسعر (تجاوز)' : 'غير محدد';
+        else if (actualSpent > b.monthlyCeiling) statusTextAr = '🚨 تجاوز السقف';
+        else if (actualSpent >= b.monthlyCeiling * 0.85) statusTextAr = '⚠️ اقتراب من السقف';
+        return { ...b, actualSpent, remaining, utilizationPct, statusTextAr };
+      });
+  const totalActualForMonth = displayedBudgets.reduce((a, b) => a + b.actualSpent, 0);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -26,14 +54,25 @@ export const BudgetsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold text-white">
-          مصفوفة الرقابة على الميزانية الشهرية ({planning.budgetMonth}) — BUDG
-        </h1>
-        <p className="text-xs text-slate-400 mt-0.5">
-          إجمالي السقوف: {fmtMoney(planning.totalBudgetCeiling, cur)} | المنصرف الفعلي:{' '}
-          {fmtMoney(planning.totalBudgetActual, cur)}
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-white">
+            مصفوفة الرقابة على الميزانية الشهرية ({reviewMonth}) — BUDG
+          </h1>
+          <p className="text-xs text-slate-400 mt-0.5">
+            إجمالي السقوف: {fmtMoney(planning.totalBudgetCeiling, cur)} | المنصرف الفعلي:{' '}
+            {fmtMoney(totalActualForMonth, cur)}
+          </p>
+        </div>
+        <div className="flex items-center gap-2 text-xs">
+          <label className="text-slate-400">شهر المراجعة (BUDG!J1):</label>
+          <input
+            type="month"
+            value={reviewMonth}
+            onChange={(e) => setSelectedMonth(e.target.value)}
+            className="rounded-xl bg-[#0d1421] border border-slate-800 px-3 py-1.5 text-white num-mono"
+          />
+        </div>
       </div>
 
       <form
@@ -94,7 +133,7 @@ export const BudgetsPage: React.FC = () => {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/60">
-            {planning.budgets.map((b) => (
+            {displayedBudgets.map((b) => (
               <tr key={`${b.category}-${b.entityId}`}>
                 <td className="p-3.5 font-bold text-white">{b.category}</td>
                 <td className="p-3.5 text-sky-300">{b.entityName}</td>
@@ -122,6 +161,7 @@ export const GoalsPage: React.FC = () => {
   const [priority, setPriority] = useState('1');
   const [dominoTier, setDominoTier] = useState<'D1' | 'D2' | 'D3' | 'D4'>('D1');
   const [fundingPool, setFundingPool] = useState<'Free_Cash' | 'Linked_Asset' | 'Combined_90_Invest'>('Free_Cash');
+  const [goalEntityId, setGoalEntityId] = useState('');
 
   if (!workbook) return null;
   const cur = workbook.settings.baseCurrency;
@@ -136,6 +176,7 @@ export const GoalsPage: React.FC = () => {
       priority: Number(priority),
       dominoTier,
       fundingPool,
+      entityId: goalEntityId || null,
       status: 'Active',
     });
     await refreshWorkbook();
@@ -164,6 +205,31 @@ export const GoalsPage: React.FC = () => {
           <Plus size={16} />
           <span>هدف مالي جديد</span>
         </button>
+      </div>
+
+      {/* GOAL!A1:N2 Executive KPI Header Cards */}
+      <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+        <div className="rounded-2xl border border-slate-800 bg-[#0d1421] p-4">
+          <p className="text-[11px] text-slate-400">الكاش الحر للأهداف</p>
+          <p className="text-lg font-bold num-mono text-emerald-300 mt-1">{fmtMoney(planning.totalFreeCashForGoals, cur)}</p>
+        </div>
+        <div className="rounded-2xl border border-slate-800 bg-[#0d1421] p-4">
+          <p className="text-[11px] text-slate-400">وعاء الاستثمار (90%)</p>
+          <p className="text-lg font-bold num-mono text-purple-300 mt-1">{fmtMoney(planning.investPool90, cur)}</p>
+        </div>
+        <div className="rounded-2xl border border-slate-800 bg-[#0d1421] p-4">
+          <p className="text-[11px] text-slate-400">السيولة الشبكية (كاش+90%)</p>
+          <p className="text-lg font-bold num-mono text-sky-300 mt-1">{fmtMoney(planning.networkLiquidity90Invest, cur)}</p>
+        </div>
+        <div className="rounded-2xl border border-slate-800 bg-[#0d1421] p-4">
+          <p className="text-[11px] text-slate-400">مموّل من الاستثمار / مدفوع+مخصص</p>
+          <p className="text-lg font-bold num-mono text-white mt-1">{fmtMoney(planning.activePaidAndAllocatedTotal, cur)}</p>
+          <p className="text-[10px] num-mono text-purple-300">من الاستثمار: {fmtMoney(planning.fundedFromInvestments90, cur)}</p>
+        </div>
+        <div className="rounded-2xl border border-slate-800 bg-[#0d1421] p-4">
+          <p className="text-[11px] text-slate-400">التزامات 30 يوم (غير عاجل)</p>
+          <p className="text-lg font-bold num-mono text-amber-300 mt-1">{fmtMoney(planning.due30DaysNonUrgent, cur)}</p>
+        </div>
       </div>
 
       {showForm && (
@@ -222,6 +288,18 @@ export const GoalsPage: React.FC = () => {
             <option value="Free_Cash">الفائض النقدي الحر (Waterfall)</option>
             <option value="Combined_90_Invest">الكاش + 90% من الأصول الاستثمارية</option>
           </select>
+          <select
+            value={goalEntityId}
+            onChange={(e) => setGoalEntityId(e.target.value)}
+            className="rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-white sm:col-span-3"
+          >
+            <option value="">الكيان المالك للهدف (اختياري — عام/شخصي)</option>
+            {workbook.entities.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name} ({e.entityType})
+              </option>
+            ))}
+          </select>
           <button
             type="submit"
             className="sm:col-span-3 rounded-xl bg-emerald-500 text-slate-950 font-bold py-2.5"
@@ -260,7 +338,7 @@ export const GoalsPage: React.FC = () => {
                   <td className="p-3.5 font-bold text-white">
                     {g.name}
                     <span className="block text-[10px] text-slate-400">
-                      {g.dominoTier} • {g.targetDate} • {g.feasibilityAr}
+                      {g.entityName} • {g.dominoTier} • {g.targetDate} • {g.feasibilityAr}
                     </span>
                   </td>
                   <td className="p-3.5 num-mono text-amber-300">P{g.priority}</td>

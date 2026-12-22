@@ -15,7 +15,7 @@ export const AssetsAndSvePage: React.FC = () => {
   // SVE 4.5 Form State
   const [name, setName] = useState('');
   const [entityId, setEntityId] = useState('');
-  const [valuationMethod, setValuationMethod] = useState<'Liquid' | 'Investment' | 'Hardware' | 'Digital' | 'Knowledge'>('Liquid');
+  const [valuationMethod, setValuationMethod] = useState<'Liquid' | 'Investment' | 'Hardware' | 'Digital' | 'Knowledge' | 'Audience'>('Liquid');
   const [liquidType, setLiquidType] = useState('Cash');
   const [subType, setSubType] = useState('Cash_Wallet');
   const [historicalCost, setHistoricalCost] = useState('0');
@@ -27,6 +27,9 @@ export const AssetsAndSvePage: React.FC = () => {
   const [incomeScore, setIncomeScore] = useState('0');
   const [ifrsLevel, setIfrsLevel] = useState<'L1' | 'L2' | 'L3'>('L1');
   const [acquisitionDate, setAcquisitionDate] = useState('2026-01-01');
+  const [moatScalability, setMoatScalability] = useState('1');
+  const [prodImpact, setProdImpact] = useState('3');
+  const [mentalLoad, setMentalLoad] = useState('1');
   const [saving, setSaving] = useState(false);
 
   if (!workbook) return null;
@@ -65,6 +68,9 @@ export const AssetsAndSvePage: React.FC = () => {
         incomeScore: Number(incomeScore) || 0,
         ifrsLevel,
         acquisitionDate,
+        moatScalability: Number(moatScalability) || 1,
+        prodImpact: Number(prodImpact) || 3,
+        mentalLoad: Number(mentalLoad) || 1,
         lastAuditDate: workbook.settings.sysToday,
       });
       await refreshWorkbook();
@@ -174,6 +180,7 @@ export const AssetsAndSvePage: React.FC = () => {
                 <option value="Hardware">Hardware — أجهزة ومعدات بإهلاك سنوي</option>
                 <option value="Digital">Digital — أنظمة وبرمجيات وملكية فكرية</option>
                 <option value="Knowledge">Knowledge — علامة تجارية وأصول معرفية</option>
+                <option value="Audience">Audience — جمهور وقنوات توزيع</option>
               </select>
             </div>
           </div>
@@ -213,6 +220,9 @@ export const AssetsAndSvePage: React.FC = () => {
                 <option value="Investment">Investment</option>
                 <option value="Asset_Hardware">Asset Hardware</option>
                 <option value="Asset_Digital">Asset Digital</option>
+                <option value="Knowledge">Knowledge</option>
+                <option value="Audience">Audience</option>
+                <option value="Unclassified">Unclassified</option>
               </select>
             </div>
             <div>
@@ -259,7 +269,7 @@ export const AssetsAndSvePage: React.FC = () => {
             </div>
           )}
 
-          {(valuationMethod === 'Digital' || valuationMethod === 'Knowledge') && (
+          {(valuationMethod === 'Digital' || valuationMethod === 'Knowledge' || valuationMethod === 'Audience') && (
             <div className="grid sm:grid-cols-5 gap-3 pt-2 border-t border-slate-800">
               <div>
                 <label className="block text-slate-400 mb-1">التوثيق %</label>
@@ -311,6 +321,44 @@ export const AssetsAndSvePage: React.FC = () => {
               </div>
             </div>
           )}
+
+          {/* SVE!Y:AA Strategic Moat, Productivity Impact & Mental Load */}
+          <div className="grid sm:grid-cols-3 gap-3 pt-2 border-t border-slate-800">
+            <div>
+              <label className="block text-slate-400 mb-1">معامل التوسع الاستراتيجي (Moat Multiplier)</label>
+              <input
+                type="number"
+                step="0.25"
+                min="0.5"
+                max="10"
+                value={moatScalability}
+                onChange={(e) => setMoatScalability(e.target.value)}
+                className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-white num-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">أثر الإنتاجية (1 إلى 5)</label>
+              <input
+                type="number"
+                min="1"
+                max="5"
+                value={prodImpact}
+                onChange={(e) => setProdImpact(e.target.value)}
+                className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-white num-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">العبء الذهني / الصيانة (1 إلى 5)</label>
+              <input
+                type="number"
+                min="1"
+                max="5"
+                value={mentalLoad}
+                onChange={(e) => setMentalLoad(e.target.value)}
+                className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-white num-mono"
+              />
+            </div>
+          </div>
 
           <div className="flex gap-2">
             <button
@@ -368,6 +416,8 @@ export const AssetsAndSvePage: React.FC = () => {
               <th className="p-3.5 text-start">تقييم SVE الافتتاحي</th>
               <th className="p-3.5 text-start">صافي حركات LOG</th>
               <th className="p-3.5 text-start">القيمة الحالية</th>
+              <th className="p-3.5 text-start">التصفية / الاستراتيجية</th>
+              <th className="p-3.5 text-start">تصنيف الزكاة</th>
               <th className="p-3.5 text-start">حالة التدقيق</th>
               <th className="p-3.5 text-center">كشف حساب</th>
             </tr>
@@ -375,7 +425,7 @@ export const AssetsAndSvePage: React.FC = () => {
           <tbody className="divide-y divide-slate-800/60">
             {assets.length === 0 ? (
               <tr>
-                <td colSpan={9} className="p-8 text-center text-slate-500">
+                <td colSpan={11} className="p-8 text-center text-slate-500">
                   لا توجد أصول مسجلة في هذا التصنيف.
                 </td>
               </tr>
@@ -415,6 +465,11 @@ export const AssetsAndSvePage: React.FC = () => {
                   <td className="p-3.5 num-mono font-bold text-white">
                     {fmtMoney(a.currentValue, cur)}
                   </td>
+                  <td className="p-3.5 num-mono text-[11px]">
+                    <span className="text-amber-300">تصفية: {fmtMoney(a.liquidationValue, cur)}</span>
+                    <span className="block text-purple-300">استراتيجي: {fmtMoney(a.strategicValue, cur)}</span>
+                  </td>
+                  <td className="p-3.5 text-[11px] text-slate-300">{a.zakatClassAr}</td>
                   <td className="p-3.5 text-[11px]">{a.auditAlertTextAr}</td>
                   <td className="p-3.5 text-center">
                     <button

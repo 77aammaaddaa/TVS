@@ -132,7 +132,12 @@ async function fetchWorkspaceRawWithClient(
   const ws = wsRes.data as Row;
   const baseCurrency = (asStr(ws.base_currency, 'EGP') as CurrencyCode);
   const defaultClean = buildCleanWorkspaceData(workspaceId, baseCurrency);
-  const storedSettings = (ws.settings as Partial<WorkspaceSettings> | null) ?? {};
+  const storedSettingsRaw = (ws.settings as Record<string, unknown> | null) ?? {};
+  const extBag = (storedSettingsRaw._ext as {
+    sveAssets?: Record<string, { moatScalability?: number; prodImpact?: number; mentalLoad?: number }>;
+    goals?: Record<string, { entityId?: string | null }>;
+  } | undefined) ?? {};
+  const storedSettings = storedSettingsRaw as Partial<WorkspaceSettings>;
   const settings: WorkspaceSettings = {
     ...defaultClean.settings,
     ...storedSettings,
@@ -170,32 +175,48 @@ async function fetchWorkspaceRawWithClient(
     isSystemIncome: Boolean(r.is_system_income),
   }));
 
-  const sveAssets: SVEAssetRecord[] = ((sveRes.data ?? []) as Row[]).map((r) => ({
-    id: asStr(r.id),
-    code: asStr(r.code),
-    name: asStr(r.name),
-    entityId: asStr(r.entity_id),
-    valuationMethod: asStr(r.valuation_method, 'Liquid') as SVEAssetRecord['valuationMethod'],
-    liquidType: asStr(r.liquid_type, 'Cash') as SVEAssetRecord['liquidType'],
-    liquidityTierOverride: r.liquidity_tier_override
-      ? (asStr(r.liquidity_tier_override) as SVEAssetRecord['liquidityTierOverride'])
-      : null,
-    subType: asStr(r.sub_type, 'Cash_Wallet') as SVEAssetRecord['subType'],
-    historicalCost: asNum(r.historical_cost),
-    replacementCost: asNum(r.replacement_cost),
-    docScore: asNum(r.doc_score),
-    transferScore: asNum(r.transfer_score),
-    autoScore: asNum(r.auto_score),
-    incomeScore: asNum(r.income_score),
-    conditionScore: asNum(r.condition_score, 4),
-    acquisitionDate: asStr(r.acquisition_date, settings.fiscalYearStart),
-    lastAuditDate: r.last_audit_date ? asStr(r.last_audit_date) : null,
-    assetState: asStr(r.asset_state, 'Active') as SVEAssetRecord['assetState'],
-    ifrsLevel: asStr(r.ifrs_level, 'L1') as SVEAssetRecord['ifrsLevel'],
-    certaintyPct: asNum(r.certainty_pct, 1),
-    expectedCollectionDate: r.expected_collection_date ? asStr(r.expected_collection_date) : null,
-    note: asStr(r.note),
-  }));
+  const sveAssets: SVEAssetRecord[] = ((sveRes.data ?? []) as Row[]).map((r) => {
+    const id = asStr(r.id);
+    const ext = extBag.sveAssets?.[id];
+    return {
+      id,
+      code: asStr(r.code),
+      name: asStr(r.name),
+      entityId: asStr(r.entity_id),
+      valuationMethod: asStr(r.valuation_method, 'Liquid') as SVEAssetRecord['valuationMethod'],
+      liquidType: asStr(r.liquid_type, 'Cash') as SVEAssetRecord['liquidType'],
+      liquidityTierOverride: r.liquidity_tier_override
+        ? (asStr(r.liquidity_tier_override) as SVEAssetRecord['liquidityTierOverride'])
+        : null,
+      subType: asStr(r.sub_type, 'Cash_Wallet') as SVEAssetRecord['subType'],
+      historicalCost: asNum(r.historical_cost),
+      replacementCost: asNum(r.replacement_cost),
+      docScore: asNum(r.doc_score),
+      transferScore: asNum(r.transfer_score),
+      autoScore: asNum(r.auto_score),
+      incomeScore: asNum(r.income_score),
+      conditionScore: asNum(r.condition_score, 4),
+      acquisitionDate: asStr(r.acquisition_date, settings.fiscalYearStart),
+      lastAuditDate: r.last_audit_date ? asStr(r.last_audit_date) : null,
+      assetState: asStr(r.asset_state, 'Active') as SVEAssetRecord['assetState'],
+      ifrsLevel: asStr(r.ifrs_level, 'L1') as SVEAssetRecord['ifrsLevel'],
+      certaintyPct: asNum(r.certainty_pct, 1),
+      expectedCollectionDate: r.expected_collection_date ? asStr(r.expected_collection_date) : null,
+      moatScalability:
+        r.moat_scalability !== undefined && r.moat_scalability !== null
+          ? asNum(r.moat_scalability, 1)
+          : (ext?.moatScalability ?? 1),
+      prodImpact:
+        r.prod_impact !== undefined && r.prod_impact !== null
+          ? asNum(r.prod_impact, 3)
+          : (ext?.prodImpact ?? 3),
+      mentalLoad:
+        r.mental_load !== undefined && r.mental_load !== null
+          ? asNum(r.mental_load, 1)
+          : (ext?.mentalLoad ?? 1),
+      note: asStr(r.note),
+    };
+  });
 
   const transactions: LedgerTransactionRecord[] = ((txRes.data ?? []) as Row[]).map((r) => ({
     id: asStr(r.id),
@@ -267,19 +288,24 @@ async function fetchWorkspaceRawWithClient(
     monthlyCeiling: asNum(r.monthly_ceiling),
   }));
 
-  const goals: FinancialGoalRecord[] = ((goalRes.data ?? []) as Row[]).map((r) => ({
-    id: asStr(r.id),
-    code: asStr(r.code),
-    name: asStr(r.name),
-    estimatedCost: asNum(r.estimated_cost),
-    targetDate: asStr(r.target_date),
-    priority: asNum(r.priority, 2),
-    dominoTier: asStr(r.domino_tier, 'D2') as FinancialGoalRecord['dominoTier'],
-    fundingPool: asStr(r.funding_pool, 'Free_Cash') as FinancialGoalRecord['fundingPool'],
-    linkedAssetId: r.linked_asset_id ? asStr(r.linked_asset_id) : null,
-    status: asStr(r.status, 'Active') as FinancialGoalRecord['status'],
-    note: asStr(r.note),
-  }));
+  const goals: FinancialGoalRecord[] = ((goalRes.data ?? []) as Row[]).map((r) => {
+    const id = asStr(r.id);
+    const ext = extBag.goals?.[id];
+    return {
+      id,
+      code: asStr(r.code),
+      name: asStr(r.name),
+      estimatedCost: asNum(r.estimated_cost),
+      targetDate: asStr(r.target_date),
+      priority: asNum(r.priority, 2),
+      dominoTier: asStr(r.domino_tier, 'D2') as FinancialGoalRecord['dominoTier'],
+      fundingPool: asStr(r.funding_pool, 'Free_Cash') as FinancialGoalRecord['fundingPool'],
+      linkedAssetId: r.linked_asset_id ? asStr(r.linked_asset_id) : null,
+      entityId: r.entity_id ? asStr(r.entity_id) : (ext?.entityId ?? null),
+      status: asStr(r.status, 'Active') as FinancialGoalRecord['status'],
+      note: asStr(r.note),
+    };
+  });
 
   const forecastItems: ForecastItemRecord[] = ((fcstRes.data ?? []) as Row[]).map((r) => ({
     id: asStr(r.id),
@@ -383,6 +409,14 @@ export const supabaseRepository = {
     gold24kEgp?: number,
     usdEgp?: number,
     meta?: RequestMeta,
+    extra?: {
+      sarEgp?: number;
+      aedEgp?: number;
+      btcUsd?: number;
+      egx30?: number;
+      egx33Shariah?: number;
+      egx100?: number;
+    },
   ): Promise<MarketRates> {
     const db = supabaseForRequest(accessToken, workspaceId, meta);
     const current = await this.getMarketRates();
@@ -401,6 +435,19 @@ export const supabaseRepository = {
     if (usdEgp && usdEgp > 0) {
       current.usdEgp = usdEgp;
     }
+    if (extra?.sarEgp && extra.sarEgp > 0) current.sarEgp = extra.sarEgp;
+    if (extra?.aedEgp && extra.aedEgp > 0) current.aedEgp = extra.aedEgp;
+    if (extra?.btcUsd && extra.btcUsd > 0) {
+      current.btcUsd = extra.btcUsd;
+      current.tickers['CURRENCY:BTCUSD'] = {
+        price: extra.btcUsd,
+        source: 'manual',
+        updatedAt: now.slice(0, 10),
+      };
+    }
+    if (extra?.egx30 && extra.egx30 > 0) current.egx30 = extra.egx30;
+    if (extra?.egx33Shariah && extra.egx33Shariah > 0) current.egx33Shariah = extra.egx33Shariah;
+    if (extra?.egx100 && extra.egx100 > 0) current.egx100 = extra.egx100;
     if (ticker) {
       current.tickers[ticker] = {
         price,
@@ -767,6 +814,9 @@ export const supabaseRepository = {
         input.certaintyPct ??
         (input.liquidType !== 'Receivable' ? 1 : /جمعي|rosca/i.test(input.name) ? 0.95 : 0.85),
       expectedCollectionDate: input.expectedCollectionDate ?? null,
+      moatScalability: input.moatScalability ?? 1,
+      prodImpact: input.prodImpact ?? 3,
+      mentalLoad: input.mentalLoad ?? 1,
       note: input.note ?? '',
     };
 
@@ -777,7 +827,7 @@ export const supabaseRepository = {
       code: rec.code,
       name: rec.name,
       valuation_method: rec.valuationMethod,
-      liquid_type: rec.liquidType,
+      liquid_type: rec.liquidType === 'Audience' || rec.liquidType === 'Unclassified' ? 'Knowledge' : rec.liquidType,
       liquidity_tier_override: rec.liquidityTierOverride,
       sub_type: rec.subType,
       historical_cost: rec.historicalCost,
@@ -797,6 +847,29 @@ export const supabaseRepository = {
       updated_at: new Date().toISOString(),
     });
     throwIfError(error);
+    // Zero-downtime persistence of v5.1 extended SVE fields in workspaces.settings._ext
+    const { data: wsRow } = await db.from('workspaces').select('settings').eq('id', workspace.id).maybeSingle();
+    const curSettings = ((wsRow as Row | null)?.settings as Record<string, unknown> | null) ?? {};
+    const curExt = (curSettings._ext as { sveAssets?: Record<string, unknown>; goals?: Record<string, unknown> } | undefined) ?? {};
+    await db
+      .from('workspaces')
+      .update({
+        settings: {
+          ...curSettings,
+          _ext: {
+            ...curExt,
+            sveAssets: {
+              ...(curExt.sveAssets ?? {}),
+              [rec.id]: {
+                moatScalability: rec.moatScalability,
+                prodImpact: rec.prodImpact,
+                mentalLoad: rec.mentalLoad,
+              },
+            },
+          },
+        },
+      })
+      .eq('id', workspace.id);
     await writeAuditRpc(db, workspace.id, 'sve.asset_upserted', 'sve_asset', rec.id, { code: rec.code });
     return rec;
   },
@@ -1101,6 +1174,7 @@ export const supabaseRepository = {
       dominoTier: input.dominoTier,
       fundingPool: input.fundingPool,
       linkedAssetId: isUuid(input.linkedAssetId) ? input.linkedAssetId! : null,
+      entityId: isUuid(input.entityId) ? input.entityId! : null,
       status: input.status,
       note: input.note ?? '',
     };
@@ -1119,6 +1193,25 @@ export const supabaseRepository = {
       note: rec.note,
     });
     throwIfError(error);
+    // Zero-downtime persistence of v5.1 goal.entityId in workspaces.settings._ext
+    const { data: wsRow } = await db.from('workspaces').select('settings').eq('id', workspaceId).maybeSingle();
+    const curSettings = ((wsRow as Row | null)?.settings as Record<string, unknown> | null) ?? {};
+    const curExt = (curSettings._ext as { sveAssets?: Record<string, unknown>; goals?: Record<string, unknown> } | undefined) ?? {};
+    await db
+      .from('workspaces')
+      .update({
+        settings: {
+          ...curSettings,
+          _ext: {
+            ...curExt,
+            goals: {
+              ...(curExt.goals ?? {}),
+              [rec.id]: { entityId: rec.entityId ?? null },
+            },
+          },
+        },
+      })
+      .eq('id', workspaceId);
     await writeAuditRpc(db, workspaceId, 'goal.upserted', 'goal', id);
     return rec;
   },
@@ -1232,6 +1325,25 @@ export const supabaseRepository = {
         cash: r.cashAndBanks,
       })),
     };
+    // FND-12: Deduplicate same-day unchanged snapshot (update note instead of inserting duplicate row)
+    const latest = wb.snapshots[0];
+    if (
+      latest &&
+      latest.snapshotDate === snap.snapshotDate &&
+      latest.totalAssets === snap.totalAssets &&
+      latest.totalLiabilities === snap.totalLiabilities &&
+      latest.netWorth === snap.netWorth &&
+      latest.liquidCash === snap.liquidCash
+    ) {
+      const { error: updErr } = await db
+        .from('wealth_snapshots')
+        .update({ note: snap.note, audit_health_pct: snap.auditHealthPct })
+        .eq('id', latest.id)
+        .eq('workspace_id', workspaceId);
+      throwIfError(updErr);
+      return { ...latest, note: snap.note, auditHealthPct: snap.auditHealthPct };
+    }
+
     const { error } = await db.from('wealth_snapshots').insert({
       id: snap.id,
       workspace_id: workspaceId,

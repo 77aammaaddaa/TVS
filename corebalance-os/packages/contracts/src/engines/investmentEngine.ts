@@ -45,10 +45,47 @@ export interface AssetClassAllocationRow {
   weightPct: number;
 }
 
+export interface DerivedInvestmentOrder extends InvestmentOrderRecord {
+  holdingCode: string;
+  holdingTicker: string;
+  holdingName: string;
+  platform: string;
+}
+
+export interface InvestmentPortfolioDocSnapshot {
+  asOfDate: string;
+  usdEgpRate: number;
+  gold24kEgp: number;
+  totalMarketValueEgp: number;
+  totalMarketValueUsd: number;
+  totalCostBasisEgp: number;
+  totalUnrealizedPnlEgp: number;
+  totalRoiPct: number;
+  realizedPnlEgp: number;
+  totalBookValueEgp: number;
+  markToMarketDiffEgp: number;
+  activeHoldingsCount: number;
+  stalePricesCount: number;
+  platformsCount: number;
+  topHoldings: Array<{
+    code: string;
+    ticker: string;
+    name: string;
+    platform: string;
+    assetClass: string;
+    marketValueEgp: number;
+    marketValueUsd: number;
+    roiPct: number;
+    weightPct: number;
+  }>;
+}
+
 export interface ComputedInvestmentPortfolio {
   holdings: DerivedHolding[];
+  orders: DerivedInvestmentOrder[];
   platforms: PlatformReconciliationRow[];
   assetClasses: AssetClassAllocationRow[];
+  invSnap: InvestmentPortfolioDocSnapshot;
   totalMarketValueEgp: number;
   totalMarketValueUsd: number;
   totalCostBasisEgp: number;
@@ -163,6 +200,7 @@ export function computeInvestmentPortfolio(params: {
     const isStalePrice =
       netQuantity !== 0 &&
       h.assetClass !== 'Cash' &&
+      h.assetClass !== 'Stablecoin' &&
       (!effectiveLastPricedDate || daysBetween(sysToday, effectiveLastPricedDate) > stalePriceDays);
 
     const isUnpricedOne =
@@ -292,18 +330,72 @@ export function computeInvestmentPortfolio(params: {
       .reduce((acc, h) => acc.plus(h.marketValueEgp), D(0)),
   );
 
-  return {
-    holdings: derivedHoldings,
-    platforms,
-    assetClasses,
+  const holdingById = new Map(holdings.map((h) => [h.id, h]));
+  const derivedOrders: DerivedInvestmentOrder[] = [...orders]
+    .sort((a, b) => b.orderDate.localeCompare(a.orderDate))
+    .map((o) => {
+      const h = holdingById.get(o.holdingId);
+      return {
+        ...o,
+        holdingCode: h?.code ?? '—',
+        holdingTicker: h?.ticker ?? '—',
+        holdingName: h?.name ?? o.holdingId,
+        platform: h?.platform ?? '—',
+      };
+    });
+
+  const totalRoiPct =
+    totalCostBasisEgp > 0 ? round4(dDiv(totalUnrealizedPnlEgp, totalCostBasisEgp, 0)) : 0;
+  const markToMarketDiffEgp = round2(D(totalMarketValueEgp).minus(totalBookValueEgp));
+  const realizedPnlEgp = round2(realizedPnlAcc);
+
+  // 5. INV_SNAP — Portfolio Executive Documentation Snapshot (20th Sheet Tab)
+  const invSnap: InvestmentPortfolioDocSnapshot = {
+    asOfDate: sysToday,
+    usdEgpRate: usdEgp,
+    gold24kEgp: marketRates.gold24kEgp,
     totalMarketValueEgp,
     totalMarketValueUsd,
     totalCostBasisEgp,
     totalUnrealizedPnlEgp,
-    totalRoiPct: totalCostBasisEgp > 0 ? round4(dDiv(totalUnrealizedPnlEgp, totalCostBasisEgp, 0)) : 0,
+    totalRoiPct,
+    realizedPnlEgp,
     totalBookValueEgp,
-    markToMarketDiffEgp: round2(D(totalMarketValueEgp).minus(totalBookValueEgp)),
-    realizedPnlEgp: round2(realizedPnlAcc),
+    markToMarketDiffEgp,
+    activeHoldingsCount: derivedHoldings.filter((h) => h.status === 'Active' && h.netQuantity > 0).length,
+    stalePricesCount: derivedHoldings.filter((h) => h.isStalePrice).length,
+    platformsCount: platforms.length,
+    topHoldings: [...derivedHoldings]
+      .filter((h) => h.marketValueEgp > 0)
+      .sort((a, b) => b.marketValueEgp - a.marketValueEgp)
+      .slice(0, 10)
+      .map((h) => ({
+        code: h.code,
+        ticker: h.ticker,
+        name: h.name,
+        platform: h.platform,
+        assetClass: h.assetClass,
+        marketValueEgp: h.marketValueEgp,
+        marketValueUsd: h.marketValueUsd,
+        roiPct: h.roiPct,
+        weightPct: h.weightPct,
+      })),
+  };
+
+  return {
+    holdings: derivedHoldings,
+    orders: derivedOrders,
+    platforms,
+    assetClasses,
+    invSnap,
+    totalMarketValueEgp,
+    totalMarketValueUsd,
+    totalCostBasisEgp,
+    totalUnrealizedPnlEgp,
+    totalRoiPct,
+    totalBookValueEgp,
+    markToMarketDiffEgp,
+    realizedPnlEgp,
     goldHoldingsValueEgp,
   };
 }

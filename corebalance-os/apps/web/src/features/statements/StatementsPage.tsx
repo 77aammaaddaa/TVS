@@ -6,7 +6,7 @@ export const StatementsPage: React.FC = () => {
   const { workbook } = useWorkbook();
   if (!workbook) return null;
   const cur = workbook.settings.baseCurrency;
-  const { balanceSheet, pnl } = workbook.statements;
+  const { balanceSheet, pnl, executiveBenchmarks } = workbook.statements;
 
   return (
     <div className="space-y-6">
@@ -46,6 +46,8 @@ export const StatementsPage: React.FC = () => {
               <th className="p-3.5 text-start">إجمالي الأصول</th>
               <th className="p-3.5 text-start">الخصوم</th>
               <th className="p-3.5 text-start">صافي الملكية</th>
+              <th className="p-3.5 text-start">رأس المال العامل</th>
+              <th className="p-3.5 text-start">السيولة السريعة (90d)</th>
               <th className="p-3.5 text-start">الرفع المالي</th>
               <th className="p-3.5 text-start">تقييم الملاءة</th>
             </tr>
@@ -77,12 +79,74 @@ export const StatementsPage: React.FC = () => {
                 <td className="p-3.5 num-mono font-bold text-emerald-400">
                   {fmtMoney(r.netEquity, cur)}
                 </td>
+                <td className={`p-3.5 num-mono ${r.workingCapital >= 0 ? 'text-sky-300' : 'text-rose-400'}`}>
+                  {fmtMoney(r.workingCapital, cur)}
+                </td>
+                <td className="p-3.5 num-mono text-amber-300">
+                  {r.quickRatio === null ? '—' : `${r.quickRatio.toFixed(2)}x`}
+                </td>
                 <td className="p-3.5 num-mono text-slate-300">{fmtPct(r.debtRatio)}</td>
                 <td className="p-3.5 text-[11px]">{r.financialHealthBadgeAr}</td>
               </tr>
             ))}
           </tbody>
         </table>
+      </div>
+
+      {/* Asset Structure % Matrix (EQTY!A18:I23) */}
+      <div className="rounded-3xl border border-slate-800 bg-[#0d1421] overflow-x-auto">
+        <div className="p-4 border-b border-slate-800 font-bold text-sm text-white">
+          هيكل الأصول والملاءة النسبية لكل كيان (Asset Structure % — EQTY)
+        </div>
+        <table className="w-full text-xs">
+          <thead className="border-b border-slate-800 text-slate-400 bg-slate-900/50">
+            <tr>
+              <th className="p-3 text-start">الكيان / المجموعة</th>
+              <th className="p-3 text-start">نقدية %</th>
+              <th className="p-3 text-start">مستحقات %</th>
+              <th className="p-3 text-start">استثمار ومعرفة %</th>
+              <th className="p-3 text-start">رقمي و IP %</th>
+              <th className="p-3 text-start">أجهزة %</th>
+              <th className="p-3 text-start">ديون %</th>
+              <th className="p-3 text-start">ملكية %</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800/60">
+            {balanceSheet.map((r) => (
+              <tr key={`struct-${r.scopeId}`} className={r.scopeKind === 'total' ? 'bg-emerald-950/20 font-bold' : ''}>
+                <td className="p-3 text-white">{r.scopeName}</td>
+                <td className="p-3 num-mono text-sky-300">{fmtPct(r.cashPct)}</td>
+                <td className="p-3 num-mono text-slate-300">{fmtPct(r.receivablesPct)}</td>
+                <td className="p-3 num-mono text-purple-300">{fmtPct(r.investPct)}</td>
+                <td className="p-3 num-mono text-indigo-300">{fmtPct(r.digitalPct)}</td>
+                <td className="p-3 num-mono text-slate-300">{fmtPct(r.hardwarePct)}</td>
+                <td className="p-3 num-mono text-rose-300">{fmtPct(r.debtRatio)}</td>
+                <td className="p-3 num-mono text-emerald-300">{fmtPct(r.equityRatio)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Executive Wealth Benchmarks (EQTY!A36:D42) */}
+      <div className="rounded-3xl border border-slate-800 bg-[#0d1421] p-5 space-y-3">
+        <h3 className="text-sm font-bold text-white">المعايير المرجعية للثروة والملاءة (Executive Wealth Benchmarks — EQTY)</h3>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+          {executiveBenchmarks.map((bm) => (
+            <div key={bm.code} className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-1.5">
+              <p className="text-slate-400 text-[11px]">{bm.metricAr}</p>
+              <div className="flex items-baseline justify-between">
+                <span className="text-base font-bold num-mono text-white">{bm.actualFormatted}</span>
+                <span className="text-[11px] num-mono text-slate-400">المعيار: {bm.targetBenchmark}</span>
+              </div>
+              <p className={`text-[11px] font-semibold ${
+                bm.status === 'strong' ? 'text-emerald-400' : bm.status === 'moderate' ? 'text-amber-300' : 'text-rose-400'
+              }`}>
+                {bm.statusBadgeAr}
+              </p>
+            </div>
+          ))}
+        </div>
       </div>
 
       {/* Income Statement (PNL) */}

@@ -297,3 +297,149 @@ describe('Audit checks 27-29 from the sheet', () => {
     expect(metric(29)).toBe(1);
   });
 });
+
+describe('v5.1 Sheet Parity Upgrades (SVE Y:AE, EQTY ERR-23, FND-07..11, INV_SNAP)', () => {
+  it('computes SVE liquidationValue, strategicValue and zakatClassAr accurately', () => {
+    const raw = base();
+    asset(raw, 'hw', {
+      valuationMethod: 'Hardware',
+      liquidType: 'Asset_Hardware',
+      subType: 'Used_Market',
+      historicalCost: 10000,
+      replacementCost: 10000,
+      moatScalability: 2,
+      prodImpact: 4,
+      mentalLoad: 2,
+    });
+    asset(raw, 'med', {
+      valuationMethod: 'Hardware',
+      liquidType: 'Asset_Hardware',
+      subType: 'Medical',
+      historicalCost: 5000,
+      replacementCost: 5000,
+    });
+    asset(raw, 'usuf', {
+      valuationMethod: 'Hardware',
+      liquidType: 'Asset_Hardware',
+      assetState: 'Usufruct',
+      historicalCost: 8000,
+    });
+    const wb = computeFullWorkbook(raw);
+    const hw = wb.sveAssets.find((a) => a.id === 'hw')!;
+    const med = wb.sveAssets.find((a) => a.id === 'med')!;
+    const usuf = wb.sveAssets.find((a) => a.id === 'usuf')!;
+
+    expect(hw.liquidationValue).toBe(6500);
+    expect(hw.strategicValue).toBe(20000);
+    expect(hw.zakatClassAr).toContain('عروض قنية');
+    expect(med.liquidationValue).toBe(0);
+    expect(usuf.strategicValue).toBe(0);
+    expect(usuf.zakatClassAr).toBe('غير مملوك (لا زكاة)');
+  });
+
+  it('EQTY ERR-23 quickRatio uses only 90-day short-term liabilities and returns null when none', () => {
+    const raw = base();
+    asset(raw, 'cash', { historicalCost: 10000 });
+    debt(raw, 'long_term', 5000, '2027-06-01'); // > 90 days away
+    const wbNoShort = computeFullWorkbook(raw);
+    expect(wbNoShort.statements.totalPortfolioRow.shortTermLiabilities90d).toBe(0);
+    expect(wbNoShort.statements.totalPortfolioRow.quickRatio).toBeNull();
+    expect(wbNoShort.statements.executiveBenchmarks.length).toBeGreaterThanOrEqual(5);
+
+    debt(raw, 'short_term', 4000, '2027-01-15'); // <= 90 days away
+    const wbShort = computeFullWorkbook(raw);
+    expect(wbShort.statements.totalPortfolioRow.shortTermLiabilities90d).toBe(4000);
+    expect(wbShort.statements.totalPortfolioRow.quickRatio).toBe(2.5);
+  });
+
+  it('FND-07 AUDT #23 does not warn when goals legitimately allocate from 90% investment pool', () => {
+    const raw = base();
+    asset(raw, 'cash', { historicalCost: 2000 });
+    asset(raw, 'inv', {
+      historicalCost: 10000,
+      valuationMethod: 'Investment',
+      liquidType: 'Investment',
+    });
+    goal(raw, 'g1', { estimatedCost: 10000, fundingPool: 'Combined_90_Invest', priority: 1 });
+    const wb = computeFullWorkbook(raw);
+    expect(wb.planning.investPool90).toBe(9000);
+    expect(wb.planning.totalAllocatedGoals).toBe(10000);
+    expect(wb.planning.fundedFromInvestments90).toBe(8000);
+    const check23 = wb.dashboard.auditChecks.find((c) => c.checkNumber === 23)!;
+    expect(check23.metricValue).toBe(0);
+    expect(check23.severity).toBe('ok');
+  });
+
+  it('FND-08 and FLOW!C23/F23 project remaining weighted receivables and remaining current-month op flow', () => {
+    const raw = base();
+    asset(raw, 'cash', { historicalCost: 20000 });
+    tx(raw, { assetUsedId: 'cash', type: 'Income', amount: 3000, category: 'Salary', transDate: '2026-10-05' });
+    tx(raw, { assetUsedId: 'cash', type: 'Income', amount: 3000, category: 'Salary', transDate: '2026-11-05' });
+    tx(raw, { assetUsedId: 'cash', type: 'Income', amount: 3000, category: 'Salary', transDate: '2026-12-05' });
+    raw.forecastItems.push({
+      id: 'f1',
+      code: 'F001',
+      sourceName: 'ClientA',
+      entityId: raw.entities[0]!.id,
+      sourceType: 'Contract',
+      expectedDate: '2027-01-15',
+      baseAmount: 1000,
+      certaintyPct: 0.8,
+      linkedAssetId: null,
+      linkedCategory: 'ClientA',
+      note: '',
+    });
+    tx(raw, { assetUsedId: 'cash', type: 'Income', amount: 600, category: 'ClientA', transDate: '2026-12-10' });
+
+    const wb = computeFullWorkbook(raw);
+    // Current month (2026-12) already realized >= avgCoreMonthlyIncome90d (3200), so remaining opIn is reduced
+    const decRow = wb.planning.forwardLiquidity.find((r) => r.periodLabel === '2026-12')!;
+    expect(decRow.expectedOperatingIn).toBe(0);
+    // Jan 2027 forecast: (1000 - 600) * 0.8 = 320 (instead of max(0, 800 - 600) = 200)
+    const janRow = wb.planning.forwardLiquidity.find((r) => r.periodLabel === '2027-01')!;
+    expect(janRow.forecastReceivablesIn).toBe(320);
+  });
+
+  it('FND-10 exempts Stablecoin from stale price warnings and populates INV_SNAP & Cash-only BLOCK_LIQUID_ROSTER', () => {
+    const raw = base();
+    asset(raw, 'cash', { historicalCost: 5000 });
+    asset(raw, 'rec', { historicalCost: 2000, liquidType: 'Receivable' });
+    asset(raw, 'broker', { valuationMethod: 'Investment', liquidType: 'Investment', historicalCost: 1000 });
+    raw.investmentHoldings.push({
+      id: 'h-usdt',
+      code: 'INV-STBL',
+      platform: 'Exchange',
+      linkedAssetId: 'broker',
+      ticker: 'USDT',
+      name: 'Tether USD',
+      assetClass: 'Stablecoin',
+      currency: 'USD',
+      manualPrice: 1,
+      lastPricedDate: '2025-01-01',
+      priceSource: 'manual',
+      shariahNote: '',
+      status: 'Active',
+    });
+    raw.investmentOrders.push({
+      id: 'ord-1',
+      holdingId: 'h-usdt',
+      orderDate: '2026-12-01',
+      orderType: 'Opening',
+      quantity: 100,
+      unitPrice: 1,
+      fee: 0,
+      currency: 'USD',
+      amountBaseEgp: 5332,
+      costBasisSoldEgp: 0,
+      idempotencyKey: null,
+      note: '',
+    });
+    const wb = computeFullWorkbook(raw);
+    expect(wb.investments.holdings[0]!.isStalePrice).toBe(false);
+    expect(wb.investments.invSnap.activeHoldingsCount).toBe(1);
+    expect(wb.investments.orders).toHaveLength(1);
+    // BLOCK_LIQUID_ROSTER should contain only Cash tier (not Receivable)
+    expect(wb.dashboard.headlessApi.BLOCK_LIQUID_ROSTER.map((r) => r.assetCode)).toEqual(['CASH']);
+    expect(wb.dashboard.headlessApi.BLOCK_LIQUID_ROSTER[0]!.weightPct).toBe(1);
+  });
+});

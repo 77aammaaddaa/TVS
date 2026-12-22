@@ -978,6 +978,14 @@ class PlatformStore {
     gold24kEgp?: number,
     usdEgp?: number,
     meta?: RequestMeta,
+    extra?: {
+      sarEgp?: number;
+      aedEgp?: number;
+      btcUsd?: number;
+      egx30?: number;
+      egx33Shariah?: number;
+      egx100?: number;
+    },
   ): Promise<MarketRates> {
     this.assertStorageReady();
     if (isSupabaseConfigured()) {
@@ -989,6 +997,7 @@ class PlatformStore {
         gold24kEgp,
         usdEgp,
         meta,
+        extra,
       );
     }
     const now = new Date().toISOString();
@@ -1005,6 +1014,19 @@ class PlatformStore {
     if (usdEgp && usdEgp > 0) {
       this.state.marketRates.usdEgp = usdEgp;
     }
+    if (extra?.sarEgp && extra.sarEgp > 0) this.state.marketRates.sarEgp = extra.sarEgp;
+    if (extra?.aedEgp && extra.aedEgp > 0) this.state.marketRates.aedEgp = extra.aedEgp;
+    if (extra?.btcUsd && extra.btcUsd > 0) {
+      this.state.marketRates.btcUsd = extra.btcUsd;
+      this.state.marketRates.tickers['CURRENCY:BTCUSD'] = {
+        price: extra.btcUsd,
+        source: 'manual',
+        updatedAt: now.slice(0, 10),
+      };
+    }
+    if (extra?.egx30 && extra.egx30 > 0) this.state.marketRates.egx30 = extra.egx30;
+    if (extra?.egx33Shariah && extra.egx33Shariah > 0) this.state.marketRates.egx33Shariah = extra.egx33Shariah;
+    if (extra?.egx100 && extra.egx100 > 0) this.state.marketRates.egx100 = extra.egx100;
     if (ticker) {
       this.state.marketRates.tickers[ticker] = {
         price,
@@ -1226,6 +1248,9 @@ class PlatformStore {
       ifrsLevel: input.ifrsLevel ?? 'L1',
       certaintyPct: input.certaintyPct ?? defaultCertainty(input.liquidType, input.name),
       expectedCollectionDate: input.expectedCollectionDate ?? null,
+      moatScalability: input.moatScalability ?? 1,
+      prodImpact: input.prodImpact ?? 3,
+      mentalLoad: input.mentalLoad ?? 1,
       note: input.note ?? '',
     };
 
@@ -1654,6 +1679,7 @@ class PlatformStore {
       dominoTier: input.dominoTier,
       fundingPool: input.fundingPool,
       linkedAssetId: input.linkedAssetId ?? null,
+      entityId: input.entityId ?? null,
       status: input.status,
       note: input.note ?? '',
     };
@@ -1799,6 +1825,23 @@ class PlatformStore {
         cash: r.cashAndBanks,
       })),
     };
+
+    // FND-12: Deduplicate same-day unchanged snapshot (update note instead of inserting duplicate row)
+    const latest = ws.rawData.snapshots[0];
+    if (
+      latest &&
+      latest.snapshotDate === snap.snapshotDate &&
+      latest.totalAssets === snap.totalAssets &&
+      latest.totalLiabilities === snap.totalLiabilities &&
+      latest.netWorth === snap.netWorth &&
+      latest.liquidCash === snap.liquidCash
+    ) {
+      latest.note = note;
+      latest.auditHealthPct = snap.auditHealthPct;
+      this.persist();
+      return latest;
+    }
+
     ws.rawData.snapshots.unshift(snap);
 
     this.recordAudit({

@@ -32,6 +32,8 @@ export const LiquidTypeSchema = z.enum([
   'Asset_Hardware',
   'Asset_Digital',
   'Knowledge',
+  'Audience',
+  'Unclassified',
 ]);
 export type LiquidType = z.infer<typeof LiquidTypeSchema>;
 
@@ -361,6 +363,9 @@ export const SVEAssetInputSchema = z.object({
   ifrsLevel: IfrsLevelSchema.default('L1'),
   certaintyPct: z.number().min(0).max(1).optional(),
   expectedCollectionDate: IsoDateSchema.nullable().optional(),
+  moatScalability: z.number().min(0.5).max(10).default(1),
+  prodImpact: z.number().int().min(1).max(5).default(3),
+  mentalLoad: z.number().int().min(1).max(5).default(1),
   note: z.string().max(400).optional(),
 });
 export type SVEAssetRecord = {
@@ -385,6 +390,9 @@ export type SVEAssetRecord = {
   ifrsLevel: IfrsLevel;
   certaintyPct: number;
   expectedCollectionDate: string | null;
+  moatScalability?: number;
+  prodImpact?: number;
+  mentalLoad?: number;
   note: string;
 };
 
@@ -529,6 +537,7 @@ export const FinancialGoalInputSchema = z.object({
   dominoTier: DominoTierSchema.default('D2'),
   fundingPool: GoalFundingPoolSchema.default('Free_Cash'),
   linkedAssetId: z.string().nullable().optional(),
+  entityId: z.string().nullable().optional(),
   status: GoalStatusInputSchema.default('Active'),
   note: z.string().max(400).optional(),
 });
@@ -542,6 +551,7 @@ export type FinancialGoalRecord = {
   dominoTier: DominoTier;
   fundingPool: GoalFundingPool;
   linkedAssetId: string | null;
+  entityId?: string | null;
   status: GoalStatusInput;
   note: string;
 };

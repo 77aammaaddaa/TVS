@@ -1310,10 +1310,32 @@ ON CONFLICT (license_key) DO NOTHING;
 INSERT INTO public.announcements (id, title, body, severity, is_active)
 VALUES (
   '00000000-0000-0000-0000-000000000001',
-  'مرحباً بك في منصة CoreBalance OS v5.0 التجارية',
-  'تم تفعيل محرك التقييم الذكي SVE 4.5 ومركز الرقابة المالي بـ 26 فحصاً لحظياً وعزل كامل للمساحات والكيانات على Supabase PostgreSQL.',
+  'مرحباً بك في منصة CoreBalance OS v5.1 التجارية',
+  'تم تفعيل محرك التقييم الذكي SVE 4.5 ومركز الرقابة المالي بـ 29 فحصاً لحظياً وتزامن كامل مع تحديثات الشيت (EQTY/GOAL/FLOW/INV_SNAP) على Supabase PostgreSQL.',
   'info',
   true
 )
 ON CONFLICT (id) DO NOTHING;
+
+-- ============================================================================
+-- v5.1 Sheet Parity Upgrades (SVE!Y:AA, SVE!Q1, GOAL!W3)
+-- ============================================================================
+ALTER TABLE public.sve_assets
+  ADD COLUMN IF NOT EXISTS moat_scalability numeric(6,2) NOT NULL DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS prod_impact integer NOT NULL DEFAULT 3,
+  ADD COLUMN IF NOT EXISTS mental_load integer NOT NULL DEFAULT 1;
+
+ALTER TABLE public.sve_assets DROP CONSTRAINT IF EXISTS sve_assets_liquid_type_check;
+ALTER TABLE public.sve_assets
+  ADD CONSTRAINT sve_assets_liquid_type_check
+  CHECK (liquid_type IN (
+    'Cash', 'Visa', 'E_Wallet', 'Investment', 'Receivable',
+    'Asset_Hardware', 'Asset_Digital', 'Knowledge', 'Audience', 'Unclassified'
+  ));
+
+ALTER TABLE public.goals
+  ADD COLUMN IF NOT EXISTS entity_id uuid REFERENCES public.entities(id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_goals_workspace_entity
+  ON public.goals (workspace_id, entity_id);
 

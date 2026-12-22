@@ -1,15 +1,45 @@
 import { D, daysBetween, round2, round4 } from '../money.js';
-import type { SVEAssetRecord } from '../schemas.js';
+import type { LiquidType, SVEAssetRecord } from '../schemas.js';
 
 export interface ComputedSVEAsset extends SVEAssetRecord {
+  effectiveLiquidType: LiquidType;
+  moatScalability: number;
+  prodImpact: number;
+  mentalLoad: number;
   confidenceScore: number;
   ageYears: number;
   fairValue: number;
+  liquidationValue: number;
+  strategicValue: number;
+  zakatClassAr: string;
   valuationModel: string;
   unifiedQuality: number;
   auditAlert: 'verified' | 'stale' | 'unaudited';
   auditAlertTextAr: string;
   daysSinceAudit: number | null;
+}
+
+const VALID_LIQUID_KINDS = new Set<LiquidType>([
+  'Cash',
+  'Visa',
+  'E_Wallet',
+  'Investment',
+  'Receivable',
+]);
+
+/**
+ * Sheet SVE!Q1 auto-classifier: validates Liquid accounts and classifies non-liquid methods.
+ */
+export function resolveEffectiveLiquidType(asset: SVEAssetRecord): LiquidType {
+  if (asset.valuationMethod === 'Liquid') {
+    return VALID_LIQUID_KINDS.has(asset.liquidType) ? asset.liquidType : 'Unclassified';
+  }
+  if (asset.valuationMethod === 'Investment') return 'Investment';
+  if (asset.valuationMethod === 'Hardware') return 'Asset_Hardware';
+  if (asset.valuationMethod === 'Digital') return 'Asset_Digital';
+  if (asset.valuationMethod === 'Knowledge') return 'Knowledge';
+  if (asset.valuationMethod === 'Audience') return 'Audience';
+  return asset.liquidType;
 }
 
 const CONDITION_FACTOR: Record<number, number> = {
@@ -141,11 +171,70 @@ export function computeSVEAsset(
     }
   }
 
+  // 6. Extended SVE 4.5 Strategic, Liquidation & Zakat Metrics (SVE!Q1, Y1:AE1)
+  const effectiveLiquidType = resolveEffectiveLiquidType(asset);
+  const moatScalability = asset.moatScalability ?? 1;
+  const prodImpact = asset.prodImpact ?? 3;
+  const mentalLoad = asset.mentalLoad ?? 1;
+
+  let liquidationValue = 0;
+  if (asset.assetState === 'Active' && asset.subType !== 'Medical') {
+    switch (asset.valuationMethod) {
+      case 'Liquid':
+        liquidationValue = fairValue;
+        break;
+      case 'Investment':
+        liquidationValue = round2(D(fairValue).times(0.95));
+        break;
+      case 'Hardware':
+        liquidationValue = round2(D(fairValue).times(0.65));
+        break;
+      case 'Digital':
+        liquidationValue = round2(D(fairValue).times(0.45));
+        break;
+      case 'Knowledge':
+      case 'Audience':
+        liquidationValue = round2(D(fairValue).times(0.5));
+        break;
+      default:
+        liquidationValue = 0;
+    }
+  }
+
+  const strategicValue =
+    asset.assetState === 'Sold' ||
+    asset.assetState === 'Archived' ||
+    asset.assetState === 'Usufruct'
+      ? 0
+      : round2(D(fairValue).times(Math.max(1, moatScalability)));
+
+  let zakatClassAr = 'غير زكوي';
+  if (asset.assetState === 'Usufruct') zakatClassAr = 'غير مملوك (لا زكاة)';
+  else if (asset.assetState === 'Sold') zakatClassAr = 'مستبعد (تم البيع)';
+  else if (asset.assetState === 'Archived') zakatClassAr = 'مؤرشف (لا زكاة)';
+  else if (asset.valuationMethod === 'Liquid') zakatClassAr = 'نقدية زكوية (2.5%)';
+  else if (asset.valuationMethod === 'Investment') zakatClassAr = 'أصل استثماري زكوي';
+  else if (asset.valuationMethod === 'Hardware') zakatClassAr = 'عروض قنية (لا زكاة في الأصل)';
+  else if (
+    asset.valuationMethod === 'Digital' ||
+    asset.valuationMethod === 'Knowledge' ||
+    asset.valuationMethod === 'Audience'
+  ) {
+    zakatClassAr = 'عروض قنية (الزكاة في صافي الإيراد)';
+  }
+
   return {
     ...asset,
+    effectiveLiquidType,
+    moatScalability,
+    prodImpact,
+    mentalLoad,
     confidenceScore,
     ageYears,
     fairValue,
+    liquidationValue,
+    strategicValue,
+    zakatClassAr,
     valuationModel,
     unifiedQuality,
     auditAlert,

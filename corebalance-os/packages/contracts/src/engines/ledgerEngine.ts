@@ -24,6 +24,12 @@ export interface DerivedAsset {
   openingBalance: number;
   netTransactions: number;
   currentValue: number;
+  liquidationValue: number;
+  strategicValue: number;
+  zakatClassAr: string;
+  moatScalability: number;
+  prodImpact: number;
+  mentalLoad: number;
   valuationModel: string;
   lastAuditDate: string | null;
   auditAlert: ComputedSVEAsset['auditAlert'];
@@ -211,12 +217,18 @@ export function computeLedgerState(params: {
       entityName: entityById.get(sve.entityId)?.name ?? '⚠️ غير معرف',
       valuationMethod: sve.valuationMethod,
       assetType,
-      liquidType: sve.liquidType,
+      liquidType: sve.effectiveLiquidType,
       liquidityTier,
       liquidityTierLabelAr,
       openingBalance,
       netTransactions,
       currentValue,
+      liquidationValue: sve.liquidationValue,
+      strategicValue: sve.strategicValue,
+      zakatClassAr: sve.zakatClassAr,
+      moatScalability: sve.moatScalability,
+      prodImpact: sve.prodImpact,
+      mentalLoad: sve.mentalLoad,
       valuationModel: sve.valuationModel,
       lastAuditDate: sve.lastAuditDate,
       auditAlert: sve.auditAlert,

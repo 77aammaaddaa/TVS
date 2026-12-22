@@ -42,6 +42,7 @@ export interface DerivedBudgetRow {
 }
 
 export interface DerivedGoalRow extends FinancialGoalRecord {
+  entityName: string;
   paidActual: number;
   allocatedAmount: number;
   remaining: number;
@@ -148,6 +149,11 @@ export interface ComputedPlanningAndFlow {
   totalBudgetActual: number;
   goals: DerivedGoalRow[];
   totalFreeCashForGoals: number;
+  investPool90: number;
+  networkLiquidity90Invest: number;
+  fundedFromInvestments90: number;
+  due30DaysNonUrgent: number;
+  activePaidAndAllocatedTotal: number;
   unallocatedGoalCash: number;
   totalActiveGoalsCost: number;
   totalAllocatedGoals: number;
@@ -283,14 +289,17 @@ export function computePlanningAndFlow(params: {
     forecastItems.map((f) => f.linkedAssetId).filter((v): v is string => !!v),
   );
 
-  // Auto-include Receivable assets from SVE/ASST unless already modeled in forecastItems
+  // Auto-include Receivable assets from SVE/ASST unless already modeled in forecastItems (FND-11: include transfer-funded receivables)
   const autoReceivableItems: ForecastItemRecord[] = computedSveAssets
     .filter((sve) => {
       const da = assetById.get(sve.id);
+      const hasIncomingTransfer = derivedTransactions.some(
+        (t) => t.type === 'Transfer' && t.toAssetId === sve.id,
+      );
       return (
         sve.liquidType === 'Receivable' &&
         !explicitForecastAssetIds.has(sve.id) &&
-        (sve.historicalCost > 0 || (da?.currentValue ?? 0) > 0)
+        (sve.historicalCost > 0 || (da?.currentValue ?? 0) > 0 || hasIncomingTransfer)
       );
     })
     .map((sve, idx) => {
@@ -309,7 +318,7 @@ export function computePlanningAndFlow(params: {
         code: `FA${String(idx + 1).padStart(2, '0')}`,
         sourceName: sve.name,
         entityId: sve.entityId,
-        sourceType: /جمعي|rosca/i.test(sve.name) ? 'RoSCA' : 'Receivable',
+        sourceType: (/جمعي|rosca/i.test(sve.name) ? 'RoSCA' : 'Receivable') as ForecastItemRecord['sourceType'],
         expectedDate: expDate,
         baseAmount: round2(D(dMax0(da?.currentValue ?? 0)).plus(transferredOut)),
         certaintyPct: expDate < sysToday ? Math.min(certainty, 0.6) : certainty,
@@ -317,7 +326,8 @@ export function computePlanningAndFlow(params: {
         linkedCategory: sve.name,
         note: sve.note,
       };
-    });
+    })
+    .filter((item) => item.baseAmount > 0);
 
   const allForecastInputs = [...autoReceivableItems, ...forecastItems].sort((a, b) =>
     a.expectedDate.localeCompare(b.expectedDate),
@@ -581,6 +591,7 @@ export function computePlanningAndFlow(params: {
 
     return {
       ...g,
+      entityName: g.entityId ? entityById.get(g.entityId)?.name ?? 'عام / شخصي' : 'عام / شخصي',
       paidActual,
       allocatedAmount,
       remaining,
@@ -697,10 +708,14 @@ export function computePlanningAndFlow(params: {
   const forwardStartMonth = startOfMonthIso(sysToday);
   const forwardLiquidity: ForwardLiquidityRow[] = [];
 
+  // FND-08: weighted remaining inflow = (Base - Realized) * Certainty
   const overdueFcstIn = round2(
     forecasts
       .filter((f) => f.status !== 'Realized' && f.expectedDate < forwardStartMonth)
-      .reduce((a, f) => a.plus(dMax0(D(f.weightedAmount).minus(f.realizedAmount))), D(0)),
+      .reduce(
+        (a, f) => a.plus(round2(D(dMax0(D(f.baseAmount).minus(f.realizedAmount))).times(f.certaintyPct))),
+        D(0),
+      ),
   );
   const overdueDebtsOut = round2(
     derivedLiabilities
@@ -741,14 +756,43 @@ export function computePlanningAndFlow(params: {
   for (let i = 0; i < 6; i++) {
     const mStart = addMonthsIso(forwardStartMonth, i);
     const mEnd = endOfMonthIso(mStart);
-    const fcstIn = dMax0(
+    const fcstIn = round2(
       forecasts
         .filter(
           (f) => f.status !== 'Realized' && f.expectedDate >= mStart && f.expectedDate <= mEnd,
         )
-        .reduce((a, f) => a.plus(dMax0(D(f.weightedAmount).minus(f.realizedAmount))), D(0)),
+        .reduce(
+          (a, f) =>
+            a.plus(round2(D(dMax0(D(f.baseAmount).minus(f.realizedAmount))).times(f.certaintyPct))),
+          D(0),
+        ),
     );
-    const opIn = salMap.get(mStart) ?? avgCoreMonthlyIncome90d;
+    const baseOpIn = salMap.get(mStart) ?? avgCoreMonthlyIncome90d;
+    let opIn = baseOpIn;
+    let opOut = avgCoreMonthlyBurn90d;
+    // FLOW!C23, F23: for current month (i === 0), subtract already-realized core inflows/outflows so only remaining is projected
+    if (i === 0) {
+      const currRealizedIn = derivedTransactions
+        .filter(
+          (t) =>
+            t.type === 'Income' &&
+            !circulationCats.has(t.category.toLowerCase()) &&
+            t.transDate >= mStart &&
+            t.transDate <= mEnd,
+        )
+        .reduce((a, t) => a.plus(t.amount), D(0));
+      const currRealizedOut = derivedTransactions
+        .filter(
+          (t) =>
+            t.type === 'Expense' &&
+            !circulationCats.has(t.category.toLowerCase()) &&
+            t.transDate >= mStart &&
+            t.transDate <= mEnd,
+        )
+        .reduce((a, t) => a.plus(t.amount), D(0));
+      opIn = dMax0(D(baseOpIn).minus(currRealizedIn));
+      opOut = dMax0(D(avgCoreMonthlyBurn90d).minus(currRealizedOut));
+    }
     const debtOut = round2(
       derivedLiabilities
         .filter(
@@ -760,7 +804,6 @@ export function computePlanningAndFlow(params: {
         )
         .reduce((a, l) => a.plus(l.remainingBalance), D(0)),
     );
-    const opOut = avgCoreMonthlyBurn90d;
     const totalIn = round2(D(fcstIn).plus(opIn));
     const totalOut = round2(D(debtOut).plus(opOut));
     const netFlow = round2(D(totalIn).minus(totalOut));
@@ -947,6 +990,25 @@ export function computePlanningAndFlow(params: {
     statusOrStrategyAr: 'ربط حي مع شلال الأهداف GOAL',
   });
 
+  const totalAllocatedGoals = round2(
+    derivedGoals.reduce((a, g) => a.plus(g.allocatedAmount), D(0)),
+  );
+  const due30DaysNonUrgent = round2(
+    derivedLiabilities
+      .filter(
+        (l) =>
+          l.remainingBalance > 0 &&
+          l.daysRemaining <= 30 &&
+          l.status !== 'Urgent',
+      )
+      .reduce((acc, l) => acc.plus(l.remainingBalance), D(0)),
+  );
+  const activePaidAndAllocatedTotal = round2(
+    derivedGoals
+      .filter((g) => g.status === 'Active')
+      .reduce((a, g) => a.plus(g.paidActual).plus(g.allocatedAmount), D(0)),
+  );
+
   return {
     budgetMonth: budgetMonthStart.slice(0, 7),
     budgets,
@@ -954,6 +1016,11 @@ export function computePlanningAndFlow(params: {
     totalBudgetActual,
     goals: derivedGoals,
     totalFreeCashForGoals: freeCashPool,
+    investPool90: investPool,
+    networkLiquidity90Invest: round2(D(totalCash).plus(investPool)),
+    fundedFromInvestments90: dMax0(D(totalAllocatedGoals).minus(freeCashPool)),
+    due30DaysNonUrgent,
+    activePaidAndAllocatedTotal,
     unallocatedGoalCash: dMax0(
       derivedGoals.reduce((a, g) => a.minus(g.allocatedAmount), D(freeCashPool)),
     ),
@@ -962,9 +1029,7 @@ export function computePlanningAndFlow(params: {
         .filter((g) => g.status === 'Active')
         .reduce((a, g) => a.plus(g.estimatedCost), D(0)),
     ),
-    totalAllocatedGoals: round2(
-      derivedGoals.reduce((a, g) => a.plus(g.allocatedAmount), D(0)),
-    ),
+    totalAllocatedGoals,
     forecasts,
     salaryProjection,
     historicalFlow,

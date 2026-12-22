@@ -56,10 +56,12 @@ function toNum(val) {
 }
 
 const setRows = readTabRows('SET!A1:Z60');
-const sveRows = readTabRows('SVE!A2:X120');
+const sveRows = readTabRows('SVE!A2:AE120');
 const logRows = readTabRows('LOG!A2:Q2050');
 const debtRows = readTabRows('DEBT!A2:K160');
-const goalRows = readTabRows('GOAL!A4:U70');
+const goalRows = readTabRows('GOAL!A4:W70');
+const invstRows = readTabRows('INVST!A6:T35');
+const invlogRows = readTabRows('INVLOG!A2:K150');
 
 const sysToday = toIsoDate(setRows[0]?.[24], '2026-12-13');
 
@@ -141,15 +143,28 @@ for (const r of sveRows) {
   const id = crypto.randomUUID();
   assetIdByCode.set(code.toUpperCase(), id);
 
+  const rawLiquidType = String(r[16] || '').trim();
+  const validLiquidTypes = [
+    'Cash', 'Visa', 'E_Wallet', 'Investment', 'Receivable',
+    'Asset_Hardware', 'Asset_Digital', 'Knowledge', 'Audience', 'Unclassified',
+  ];
+  const rawSubType = String(r[21] || 'Cash_Wallet').trim();
+  const validSubTypes = [
+    'Cash_Wallet', 'PC', 'Mobile', 'Battery', 'Medical',
+    'Used_Market', 'Software_IP', 'Brand', 'Broker_Account', 'Other',
+  ];
+  const rawState = String(r[22] || 'Active').trim();
+  const validStates = ['Active', 'Sold', 'Archived', 'Usufruct'];
+
   sveAssets.push({
     id,
     code,
     name,
     entityId: entityIdByName.get(entName) || defaultEntId,
     valuationMethod,
-    liquidType: 'Cash',
+    liquidType: validLiquidTypes.includes(rawLiquidType) ? rawLiquidType : (valuationMethod === 'Liquid' ? 'Cash' : 'Asset_Hardware'),
     liquidityTierOverride: null,
-    subType: 'Cash_Wallet',
+    subType: validSubTypes.includes(rawSubType) ? rawSubType : 'Cash_Wallet',
     historicalCost: toNum(r[3]),
     replacementCost: toNum(r[4]),
     docScore: toNum(r[5]),
@@ -159,10 +174,13 @@ for (const r of sveRows) {
     conditionScore: Math.min(5, Math.max(1, Math.round(toNum(r[11]) || 4))),
     acquisitionDate: toIsoDate(r[13], '2026-01-01'),
     lastAuditDate: toIsoDate(r[19], sysToday),
-    assetState: 'Active',
+    assetState: validStates.includes(rawState) ? rawState : 'Active',
     ifrsLevel: ['L1', 'L2', 'L3'].includes(String(r[23] || '')) ? String(r[23]) : 'L1',
     certaintyPct: 1,
     expectedCollectionDate: null,
+    moatScalability: Math.max(0.5, toNum(r[24]) || 1),
+    prodImpact: Math.min(5, Math.max(1, Math.round(toNum(r[25]) || 3))),
+    mentalLoad: Math.min(5, Math.max(1, Math.round(toNum(r[26]) || 1))),
     note: String(r[14] || ''),
   });
 }
@@ -199,6 +217,9 @@ for (const r of goalRows) {
   if (!code || !name || cost <= 0) continue;
   const id = crypto.randomUUID();
   goalIdByCode.set(code.toUpperCase(), id);
+  const rawDomino = String(r[12] || 'D2').trim();
+  const rawPool = String(r[14] || 'Free_Cash').trim();
+  const goalEntName = String(r[22] || '').trim().toLowerCase();
   goals.push({
     id,
     code,
@@ -206,11 +227,70 @@ for (const r of goalRows) {
     estimatedCost: cost,
     targetDate: toIsoDate(r[3], sysToday),
     priority: Math.min(9, Math.max(1, Math.round(toNum(r[4]) || 2))),
-    dominoTier: 'D2',
-    fundingPool: 'Free_Cash',
+    dominoTier: ['D1', 'D2', 'D3', 'D4'].includes(rawDomino) ? rawDomino : 'D2',
+    fundingPool: ['Free_Cash', 'Linked_Asset', 'Combined_90_Invest'].includes(rawPool) ? rawPool : 'Free_Cash',
     linkedAssetId: null,
+    entityId: entityIdByName.get(goalEntName) || null,
     status: 'Active',
     note: String(r[20] || ''),
+  });
+}
+
+// Investments (INVST + INVLOG)
+const investmentHoldings = [];
+const holdingIdByCode = new Map();
+const validAssetClasses = ['Crypto', 'US_Stock', 'EGX_Stock', 'Gold_Fund', 'Fixed_Income', 'Equity_Fund', 'Stablecoin', 'Cash'];
+for (const r of invstRows) {
+  const code = String(r[0] || '').trim();
+  const platform = String(r[1] || '').trim();
+  const ticker = String(r[3] || '').trim();
+  const name = String(r[4] || '').trim();
+  if (!code || !ticker || !name) continue;
+  const linkedCode = String(r[2] || '').trim().toUpperCase();
+  const linkedAssetId = assetIdByCode.get(linkedCode) || sveAssets[0]?.id || '';
+  if (!linkedAssetId) continue;
+  const id = crypto.randomUUID();
+  holdingIdByCode.set(code.toUpperCase(), id);
+  const rawCls = String(r[5] || 'Equity_Fund').trim();
+  const rawCurr = String(r[6] || 'EGP').trim().toUpperCase();
+  investmentHoldings.push({
+    id,
+    code,
+    platform: platform || 'Portfolio',
+    linkedAssetId,
+    ticker,
+    name,
+    assetClass: validAssetClasses.includes(rawCls) ? rawCls : 'Equity_Fund',
+    currency: ['EGP', 'USD', 'SAR', 'AED', 'EUR'].includes(rawCurr) ? rawCurr : 'EGP',
+    manualPrice: toNum(r[9]) > 0 ? toNum(r[9]) : null,
+    lastPricedDate: toIsoDate(r[16], sysToday),
+    priceSource: 'manual',
+    shariahNote: String(r[18] || ''),
+    status: String(r[19] || '').toLowerCase() === 'archived' ? 'Archived' : 'Active',
+  });
+}
+
+const investmentOrders = [];
+for (const r of invlogRows) {
+  const hCode = String(r[1] || '').trim().toUpperCase();
+  const holdingId = holdingIdByCode.get(hCode);
+  const rawOrderType = String(r[3] || '').trim();
+  const quantity = toNum(r[4]);
+  if (!holdingId || quantity <= 0 || !['Opening', 'Buy', 'Sell', 'Dividend'].includes(rawOrderType)) continue;
+  const rawCurr = String(r[7] || 'EGP').trim().toUpperCase();
+  investmentOrders.push({
+    id: crypto.randomUUID(),
+    holdingId,
+    orderDate: toIsoDate(r[0], sysToday),
+    orderType: rawOrderType,
+    quantity,
+    unitPrice: toNum(r[5]),
+    fee: toNum(r[6]),
+    currency: ['EGP', 'USD', 'SAR', 'AED', 'EUR'].includes(rawCurr) ? rawCurr : 'EGP',
+    amountBaseEgp: toNum(r[8]),
+    costBasisSoldEgp: toNum(r[9]),
+    idempotencyKey: `gsheet-inv-${investmentOrders.length + 1}`,
+    note: String(r[10] || ''),
   });
 }
 
@@ -278,8 +358,8 @@ const exported = {
   sveAssets,
   transactions,
   liabilities,
-  investmentHoldings: [],
-  investmentOrders: [],
+  investmentHoldings,
+  investmentOrders,
   budgetCeilings: [],
   goals,
   forecastItems: [],
@@ -289,5 +369,5 @@ const exported = {
 
 fs.writeFileSync(outPath, JSON.stringify(exported, null, 2), 'utf8');
 process.stdout.write(
-  `Exported ${entities.length} entities, ${sveAssets.length} assets, ${liabilities.length} liabilities, and ${transactions.length} transactions to ${outPath}\n`,
+  `Exported ${entities.length} entities, ${sveAssets.length} assets, ${liabilities.length} liabilities, ${transactions.length} transactions, ${investmentHoldings.length} holdings, and ${investmentOrders.length} orders to ${outPath}\n`,
 );

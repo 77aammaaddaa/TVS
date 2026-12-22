@@ -6,7 +6,9 @@ import {
   Calculator,
   Coins,
   DatabaseBackup,
+  LayoutDashboard,
   ShieldCheck,
+  Target,
   TrendingUp,
   Wallet,
 } from 'lucide-react';
@@ -18,6 +20,7 @@ export const DashboardPage: React.FC = () => {
   const { workbook, isLoading } = useWorkbook();
   const activeScopeId = useAuthStore((s) => s.activeScopeId);
 
+  const [viewMode, setViewMode] = useState<'dash' | 'decision'>('dash');
   const [itemName, setItemName] = useState('محطة عمل جديدة');
   const [costAmount, setCostAmount] = useState('5000');
   const [decisionScope, setDecisionScope] = useState('TOTAL_PORTFOLIO');
@@ -66,18 +69,41 @@ export const DashboardPage: React.FC = () => {
         </div>
       )}
 
-      {/* Action of the Day + System Health */}
+      {/* Action of the Day + View Mode Switcher + System Health */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-[#0d1421] px-5 py-3.5">
         <div className="text-xs font-semibold text-slate-200">{dashboard.actionOfTheDayAr}</div>
-        <Link
-          to="/audit"
-          className="text-xs font-mono font-bold text-emerald-400 hover:underline flex items-center gap-1.5"
-        >
-          <ShieldCheck size={15} />
-          <span>
-            سلامة AUDT: {dashboard.auditChecks.length - dashboard.auditAlertsCount}/{dashboard.auditChecks.length} فحص سليم ({dashboard.auditHealthScorePct}%)
-          </span>
-        </Link>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex rounded-xl bg-slate-900 p-1 border border-slate-800 text-[11px] font-bold">
+            <button
+              type="button"
+              onClick={() => setViewMode('dash')}
+              className={`px-3 py-1 rounded-lg transition ${
+                viewMode === 'dash' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              DASH — القيادة اليومية
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('decision')}
+              className={`px-3 py-1 rounded-lg transition flex items-center gap-1 ${
+                viewMode === 'decision' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <LayoutDashboard size={12} />
+              <span>لوحة القيادة المالية وصناعة القرار</span>
+            </button>
+          </div>
+          <Link
+            to="/audit"
+            className="text-xs font-mono font-bold text-emerald-400 hover:underline flex items-center gap-1.5"
+          >
+            <ShieldCheck size={15} />
+            <span>
+              سلامة AUDT: {dashboard.auditChecks.length - dashboard.auditAlertsCount}/{dashboard.auditChecks.length} ({dashboard.auditHealthScorePct}%)
+            </span>
+          </Link>
+        </div>
       </div>
 
       {/* Top Executive KPI Cards (Scoped dynamically to Selected Entity / Group / Portfolio!) */}
@@ -96,7 +122,8 @@ export const DashboardPage: React.FC = () => {
             {fmtMoney(activeRow.cashAndBanks, cur)}
           </p>
           <p className="text-[11px] text-slate-400 mt-2">
-            الكاش الحر الشامل: <span className="num-mono text-white">{fmtMoney(dashboard.freeCashAvailable, cur)}</span>
+            الكاش الحر: <span className="num-mono text-white">{fmtMoney(dashboard.freeCashAvailable, cur)}</span>
+            {' · '}غير مخصص للأهداف: <span className="num-mono text-emerald-300">{fmtMoney(dashboard.unallocatedGoalCash, cur)}</span>
           </p>
         </div>
 
@@ -106,7 +133,12 @@ export const DashboardPage: React.FC = () => {
             {dashboard.runwayMonths.toFixed(1)} شهر
           </p>
           <p className="text-[11px] text-slate-400 mt-2">
-            الديون العاجلة: <span className="num-mono text-rose-300">{fmtMoney(dashboard.urgentDebtsTotal, cur)}</span>
+            عاجل: <span className="num-mono text-rose-300">{fmtMoney(dashboard.urgentDebtsTotal, cur)}</span>
+            {dashboard.due30DaysNonUrgent > 0 && (
+              <>
+                {' · '}30 يوم: <span className="num-mono text-amber-300">{fmtMoney(dashboard.due30DaysNonUrgent, cur)}</span>
+              </>
+            )}
           </p>
         </div>
 
@@ -235,36 +267,69 @@ export const DashboardPage: React.FC = () => {
               </p>
             </div>
           </div>
+
+          {/* 10g Gold Bullion Hedge Bar */}
+          <div className="pt-2 border-t border-slate-800 text-xs">
+            <div className="flex justify-between text-slate-300 mb-1">
+              <span>تحوّط سبيكة 10 جم ذهب 24K</span>
+              <span className="num-mono text-[11px] text-amber-300">
+                {fmtMoney(dashboard.goldHoldingsActualEgp, cur)} / {fmtMoney(dashboard.goldBullion10gTargetEgp, cur)} ({fmtPct(dashboard.goldHedgeCoveragePct)})
+              </span>
+            </div>
+            <div className="h-2 rounded-full bg-slate-900 overflow-hidden">
+              <div
+                className="h-full bg-amber-400 transition-all"
+                style={{ width: `${Math.min(100, dashboard.goldHedgeCoveragePct * 100)}%` }}
+              />
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Live Market Ticker + Top Liquid Vaults + Alerts */}
+      {/* Live Market Ticker (Full 9-Row Radar) + Top Liquid Vaults + Alerts */}
       <div className="grid lg:grid-cols-3 gap-6">
         <div className="rounded-3xl border border-slate-800 bg-[#0d1421] p-5 space-y-3">
-          <h3 className="text-sm font-bold text-white flex items-center gap-2">
-            <TrendingUp size={16} className="text-emerald-400" />
-            <span>رادار الأسعار والعملات</span>
-          </h3>
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <TrendingUp size={16} className="text-emerald-400" />
+              <span>رادار الأسعار والمؤشرات (9 مؤشرات)</span>
+            </h3>
+            <span className="text-[10px] rounded-lg bg-slate-900 border border-slate-800 px-2 py-0.5 text-slate-400 num-mono">
+              {marketRates.updatedAt.slice(0, 10)}
+            </span>
+          </div>
           <div className="divide-y divide-slate-800/70 text-xs">
-            <div className="py-2 flex justify-between">
-              <span className="text-slate-400">ذهب عيار 24 / 21</span>
+            <div className="py-1.5 flex justify-between">
+              <span className="text-slate-400">ذهب 24K / 21K / 18K</span>
               <span className="num-mono font-bold text-amber-300">
-                {marketRates.gold24kEgp} / {marketRates.gold21kEgp} EGP
+                {marketRates.gold24kEgp} / {marketRates.gold21kEgp} / {marketRates.gold18kEgp}
               </span>
             </div>
-            <div className="py-2 flex justify-between">
+            <div className="py-1.5 flex justify-between">
               <span className="text-slate-400">الدولار (USD / EGP)</span>
               <span className="num-mono font-bold text-white">{marketRates.usdEgp}</span>
             </div>
-            <div className="py-2 flex justify-between">
-              <span className="text-slate-400">الريال / الدرهم</span>
+            <div className="py-1.5 flex justify-between">
+              <span className="text-slate-400">الريال (SAR) / الدرهم (AED)</span>
               <span className="num-mono text-slate-300">
                 {marketRates.sarEgp} / {marketRates.aedEgp}
               </span>
             </div>
-            <div className="py-2 flex justify-between">
+            <div className="py-1.5 flex justify-between">
               <span className="text-slate-400">بيتكوين (BTC / USD)</span>
               <span className="num-mono text-emerald-300">${marketRates.btcUsd.toLocaleString('en-US')}</span>
+            </div>
+            <div className="py-1.5 flex justify-between">
+              <span className="text-slate-400">مؤشر EGX 30</span>
+              <span className="num-mono text-sky-300">{marketRates.egx30.toLocaleString('en-US')}</span>
+            </div>
+            <div className="py-1.5 flex justify-between">
+              <span className="text-slate-400">مؤشر الشريعة EGX 33</span>
+              <span className="num-mono text-emerald-300">{marketRates.egx33Shariah.toLocaleString('en-US')}</span>
+            </div>
+            <div className="py-1.5 flex justify-between">
+              <span className="text-slate-400">مؤشر EGX 100 EWI</span>
+              <span className="num-mono text-purple-300">{marketRates.egx100.toLocaleString('en-US')}</span>
             </div>
           </div>
         </div>
@@ -326,6 +391,132 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
       </div>
+      {/* Executive Decision Board Sections (لوحة القيادة المالية وصناعة القرار) */}
+      {viewMode === 'decision' && (
+        <div className="space-y-6">
+          {/* Entity Net Worth Summary */}
+          <div className="rounded-3xl border border-slate-800 bg-[#0d1421] p-5 space-y-3">
+            <h3 className="text-sm font-bold text-white">ملخص صافي الثروة والسيولة لكل كيان (EQTY Summary)</h3>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              {statements.balanceSheet.map((r) => (
+                <div
+                  key={r.scopeId}
+                  className={`rounded-2xl border p-4 space-y-1 ${
+                    r.scopeKind === 'total'
+                      ? 'border-emerald-500/40 bg-emerald-950/20'
+                      : 'border-slate-800 bg-slate-900/70'
+                  }`}
+                >
+                  <p className="font-bold text-white">{r.scopeName}</p>
+                  <p className="text-base font-bold num-mono text-emerald-300">{fmtMoney(r.netEquity, cur)}</p>
+                  <div className="flex justify-between text-[11px] text-slate-400">
+                    <span>كاش: {fmtMoney(r.cashAndBanks, cur)}</span>
+                    <span>دين: {fmtPct(r.debtRatio)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid lg:grid-cols-2 gap-6">
+            {/* Top 5 Active Debts */}
+            <div className="rounded-3xl border border-slate-800 bg-[#0d1421] p-5 space-y-3">
+              <h3 className="text-sm font-bold text-white">أهم 5 التزامات وديون قائمة حسب الاستحقاق</h3>
+              <div className="space-y-2 text-xs">
+                {dashboard.topActiveDebts.length === 0 ? (
+                  <p className="text-emerald-400">✅ لا توجد ديون قائمة حالياً.</p>
+                ) : (
+                  dashboard.topActiveDebts.map((d) => (
+                    <div key={d.id} className="flex items-center justify-between rounded-xl bg-slate-900/80 px-3 py-2">
+                      <div>
+                        <span className="font-bold text-white">{d.creditor}</span>
+                        <span className="text-[10px] text-slate-400 ms-2">
+                          ({d.entityName}) • استحقاق {d.dueDate}
+                        </span>
+                      </div>
+                      <span className="num-mono font-bold text-rose-300">
+                        {fmtMoney(d.remainingBalance, cur)}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Top 6 Priority / Overdue Goals (ERR-74) */}
+            <div className="rounded-3xl border border-slate-800 bg-[#0d1421] p-5 space-y-3">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Target size={15} className="text-emerald-400" />
+                <span>أهم 6 أهداف ذات أولوية / متأخرة (GOAL)</span>
+              </h3>
+              <div className="space-y-2 text-xs">
+                {dashboard.topPriorityGoals.length === 0 ? (
+                  <p className="text-slate-500">لا توجد أهداف نشطة متبقية.</p>
+                ) : (
+                  dashboard.topPriorityGoals.map((g) => (
+                    <div key={g.id} className="rounded-xl bg-slate-900/80 px-3 py-2 space-y-1">
+                      <div className="flex justify-between">
+                        <span className="font-bold text-white">
+                          [P{g.priority}] {g.name}
+                        </span>
+                        <span className="num-mono text-emerald-300">{fmtPct(g.progressPct)}</span>
+                      </div>
+                      <div className="flex justify-between text-[10px] text-slate-400">
+                        <span>{g.entityName} • استحقاق {g.targetDate}</span>
+                        <span className="num-mono">متبقي: {fmtMoney(g.remaining, cur)}</span>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid lg:grid-cols-2 gap-6">
+            {/* Income Gaps */}
+            <div className="rounded-3xl border border-slate-800 bg-[#0d1421] p-5 space-y-3">
+              <h3 className="text-sm font-bold text-white">تحليل فجوة الدخل والأهداف الاستراتيجية</h3>
+              <div className="space-y-2 text-xs">
+                {planning.incomeGaps.map((ig) => (
+                  <div key={ig.id} className="rounded-xl bg-slate-900/80 p-3 space-y-1">
+                    <div className="flex justify-between font-bold text-white">
+                      <span>{ig.label}</span>
+                      <span className="num-mono text-amber-300">{fmtPct(ig.coveragePct)}</span>
+                    </div>
+                    <div className="flex justify-between text-[11px] text-slate-400 num-mono">
+                      <span>الحالي: {fmtMoney(ig.currentIncome, cur)}</span>
+                      <span>المستهدف: {fmtMoney(ig.targetIncome, cur)}</span>
+                      <span>الفجوة: {fmtMoney(ig.monthlyGap, cur)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Stale Assets >90d / >180d */}
+            <div className="rounded-3xl border border-slate-800 bg-[#0d1421] p-5 space-y-3">
+              <h3 className="text-sm font-bold text-white">
+                أصول غير متداولة بحاجة لتدقيق دوري ({dashboard.staleAssets.length})
+              </h3>
+              <div className="space-y-2 text-xs max-h-60 overflow-y-auto">
+                {dashboard.staleAssets.length === 0 ? (
+                  <p className="text-emerald-400">✅ جميع الأصول مدققة خلال آخر {workbook.settings.staleAuditDays} يوماً.</p>
+                ) : (
+                  dashboard.staleAssets.slice(0, 8).map((sa) => (
+                    <div key={sa.code} className="flex items-center justify-between rounded-xl bg-slate-900/80 px-3 py-2">
+                      <div>
+                        <span className="font-bold text-white">[{sa.code}] {sa.name}</span>
+                        <span className="block text-[10px] text-amber-300">{sa.auditStatusAr}</span>
+                      </div>
+                      <span className="num-mono font-bold text-slate-200">{fmtMoney(sa.bookValue, cur)}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

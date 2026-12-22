@@ -21,9 +21,10 @@ export interface BalanceSheetRow {
   ipAndKnowledgeTotal: number;
   totalAssets: number;
   totalLiabilities: number;
+  shortTermLiabilities90d: number;
   netEquity: number;
   workingCapital: number;
-  quickRatio: number;
+  quickRatio: number | null;
   cashPct: number;
   receivablesPct: number;
   investPct: number;
@@ -46,11 +47,22 @@ export interface PnlRow {
   systemIncomePct: number;
 }
 
+export interface ExecutiveWealthBenchmarkRow {
+  code: string;
+  metricAr: string;
+  actualValue: number | null;
+  actualFormatted: string;
+  targetBenchmark: string;
+  status: 'strong' | 'moderate' | 'critical';
+  statusBadgeAr: string;
+}
+
 export interface ComputedFinancialStatements {
   balanceSheet: BalanceSheetRow[];
   pnl: PnlRow[];
   totalPortfolioRow: BalanceSheetRow;
   totalPnlRow: PnlRow;
+  executiveBenchmarks: ExecutiveWealthBenchmarkRow[];
 }
 
 /**
@@ -121,10 +133,22 @@ export function computeFinancialStatements(params: {
         .filter((l) => l.liabilType !== 'Commitment')
         .reduce((acc, l) => acc.plus(l.remainingBalance), D(0)),
     );
+    // ERR-23 (EQTY!L10:L15): Quick Ratio uses 90-day short-term liabilities only
+    const shortTermLiabilities90d = round2(
+      liabs
+        .filter(
+          (l) =>
+            l.liabilType !== 'Commitment' &&
+            l.remainingBalance > 0 &&
+            l.daysRemaining <= 90,
+        )
+        .reduce((acc, l) => acc.plus(l.remainingBalance), D(0)),
+    );
 
     const netEquity = round2(D(totalAssets).minus(totalLiabilities));
     const workingCapital = round2(D(currentAssets).minus(totalLiabilities));
-    const quickRatio = totalLiabilities > 0 ? round4(dDiv(cashAndBanks, totalLiabilities, 0)) : 0;
+    const quickRatio =
+      shortTermLiabilities90d > 0 ? round4(dDiv(cashAndBanks, shortTermLiabilities90d, 0)) : null;
 
     const debtRatio =
       totalAssets === 0
@@ -165,6 +189,7 @@ export function computeFinancialStatements(params: {
       ipAndKnowledgeTotal,
       totalAssets,
       totalLiabilities,
+      shortTermLiabilities90d,
       netEquity,
       workingCapital,
       quickRatio,
@@ -241,10 +266,125 @@ export function computeFinancialStatements(params: {
   balanceSheet.push(totalPortfolioRow);
   pnl.push(totalPnlRow);
 
+  // Executive Wealth Benchmarks (EQTY!A36:D42)
+  const investAndIpPct = round4(
+    D(totalPortfolioRow.investPct).plus(totalPortfolioRow.digitalPct),
+  );
+  const executiveBenchmarks: ExecutiveWealthBenchmarkRow[] = [
+    {
+      code: 'CASH_PCT',
+      metricAr: 'نسبة السيولة النقدية (Cash %)',
+      actualValue: totalPortfolioRow.cashPct,
+      actualFormatted: `${(totalPortfolioRow.cashPct * 100).toFixed(1)}%`,
+      targetBenchmark: '15% – 30%',
+      status:
+        totalPortfolioRow.cashPct >= 0.15
+          ? 'strong'
+          : totalPortfolioRow.cashPct >= 0.08
+            ? 'moderate'
+            : 'critical',
+      statusBadgeAr:
+        totalPortfolioRow.cashPct >= 0.15
+          ? '✅ سيولة متوازنة'
+          : totalPortfolioRow.cashPct >= 0.08
+            ? '⚠️ سيولة محدودة'
+            : '🚨 سيولة منخفضة',
+    },
+    {
+      code: 'DEBT_RATIO',
+      metricAr: 'نسبة المديونية إلى الأصول (Debt Ratio)',
+      actualValue: totalPortfolioRow.debtRatio,
+      actualFormatted: `${(totalPortfolioRow.debtRatio * 100).toFixed(1)}%`,
+      targetBenchmark: '< 40%',
+      status:
+        totalPortfolioRow.debtRatio <= 0.4
+          ? 'strong'
+          : totalPortfolioRow.debtRatio <= 0.7
+            ? 'moderate'
+            : 'critical',
+      statusBadgeAr:
+        totalPortfolioRow.debtRatio === 0
+          ? '🟢 بلا ديون'
+          : totalPortfolioRow.debtRatio <= 0.4
+            ? '✅ ضمن النطاق الآمن'
+            : totalPortfolioRow.debtRatio <= 0.7
+              ? '⚠️ رفع مالي متوسط'
+              : '🚨 مديونية حرجة',
+    },
+    {
+      code: 'EQUITY_RATIO',
+      metricAr: 'نسبة حقوق الملكية الصافية (Equity Ratio)',
+      actualValue: totalPortfolioRow.equityRatio,
+      actualFormatted: `${(totalPortfolioRow.equityRatio * 100).toFixed(1)}%`,
+      targetBenchmark: '≥ 60%',
+      status:
+        totalPortfolioRow.equityRatio >= 0.6
+          ? 'strong'
+          : totalPortfolioRow.equityRatio >= 0.3
+            ? 'moderate'
+            : 'critical',
+      statusBadgeAr:
+        totalPortfolioRow.equityRatio >= 0.6
+          ? '✅ ملاءة ملكية قوية'
+          : totalPortfolioRow.equityRatio >= 0.3
+            ? '⚠️ ملاءة متوسطة'
+            : '🚨 ملكية ضعيفة',
+    },
+    {
+      code: 'QUICK_RATIO_90D',
+      metricAr: 'نسبة السيولة السريعة — التزامات 90 يوم (Quick Ratio)',
+      actualValue: totalPortfolioRow.quickRatio,
+      actualFormatted:
+        totalPortfolioRow.quickRatio === null ? '— (لا التزامات 90 يوم)' : `${totalPortfolioRow.quickRatio.toFixed(2)}x`,
+      targetBenchmark: '≥ 1.50x',
+      status:
+        totalPortfolioRow.quickRatio === null || totalPortfolioRow.quickRatio >= 1.5
+          ? 'strong'
+          : totalPortfolioRow.quickRatio >= 1
+            ? 'moderate'
+            : 'critical',
+      statusBadgeAr:
+        totalPortfolioRow.quickRatio === null
+          ? '🟢 لا التزامات قصيرة الأجل'
+          : totalPortfolioRow.quickRatio >= 1.5
+            ? '✅ تغطية فورية ممتازة'
+            : totalPortfolioRow.quickRatio >= 1
+              ? '⚠️ تغطية كافية بالكاد'
+              : '🚨 عجز تغطية 90 يوم',
+    },
+    {
+      code: 'WORKING_CAPITAL',
+      metricAr: 'رأس المال العامل (Working Capital)',
+      actualValue: totalPortfolioRow.workingCapital,
+      actualFormatted: totalPortfolioRow.workingCapital.toLocaleString('en-US'),
+      targetBenchmark: '> 0',
+      status: totalPortfolioRow.workingCapital >= 0 ? 'strong' : 'critical',
+      statusBadgeAr:
+        totalPortfolioRow.workingCapital >= 0
+          ? '✅ رأس مال عامل موجب'
+          : '🚨 رأس مال عامل سالب',
+    },
+    {
+      code: 'INVEST_IP_PCT',
+      metricAr: 'حصة الأصول الاستثمارية والملكية الرقمية (Invest + IP %)',
+      actualValue: investAndIpPct,
+      actualFormatted: `${(investAndIpPct * 100).toFixed(1)}%`,
+      targetBenchmark: '≥ 35%',
+      status: investAndIpPct >= 0.35 ? 'strong' : investAndIpPct >= 0.15 ? 'moderate' : 'critical',
+      statusBadgeAr:
+        investAndIpPct >= 0.35
+          ? '✅ نمو أصول منتجة قوي'
+          : investAndIpPct >= 0.15
+            ? '⚠️ متوسط — وسّع الأصول المنتجة'
+            : '🚨 تركّز منخفض في الأصول المنتجة',
+    },
+  ];
+
   return {
     balanceSheet,
     pnl,
     totalPortfolioRow,
     totalPnlRow,
+    executiveBenchmarks,
   };
 }

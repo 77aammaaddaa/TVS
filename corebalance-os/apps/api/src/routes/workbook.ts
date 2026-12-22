@@ -278,6 +278,12 @@ workbookRouter.post(
         price: z.number().min(0).default(0),
         gold24kEgp: z.number().positive().optional(),
         usdEgp: z.number().positive().optional(),
+        sarEgp: z.number().positive().optional(),
+        aedEgp: z.number().positive().optional(),
+        btcUsd: z.number().positive().optional(),
+        egx30: z.number().positive().optional(),
+        egx33Shariah: z.number().positive().optional(),
+        egx100: z.number().positive().optional(),
       })
       .parse(req.body);
     const rates = await platformStore.updateMarketTicker(
@@ -288,6 +294,14 @@ workbookRouter.post(
       body.gold24kEgp,
       body.usdEgp,
       req.requestMeta,
+      {
+        sarEgp: body.sarEgp,
+        aedEgp: body.aedEgp,
+        btcUsd: body.btcUsd,
+        egx30: body.egx30,
+        egx33Shariah: body.egx33Shariah,
+        egx100: body.egx100,
+      },
     );
     res.json({ ok: true, data: rates, requestId: req.requestId });
   }),

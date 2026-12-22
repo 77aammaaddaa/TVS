@@ -97,10 +97,36 @@ export interface ComputedDashboardAndAudit {
   totalNetWorth: number;
   totalLiquidCash: number;
   urgentDebtsTotal: number;
+  due30DaysNonUrgent: number;
   freeCashAvailable: number;
+  unallocatedGoalCash: number;
   runwayMonths: number;
   debtToAssetRatio: number;
   topLiquidVaults: Array<{ id: string; code: string; name: string; entityName: string; balance: number }>;
+  topActiveDebts: Array<{
+    id: string;
+    code: string;
+    creditor: string;
+    entityName: string;
+    remainingBalance: number;
+    dueDate: string;
+    daysRemaining: number;
+    status: DerivedLiability['status'];
+  }>;
+  topPriorityGoals: Array<{
+    id: string;
+    code: string;
+    name: string;
+    entityName: string;
+    priority: number;
+    targetDate: string;
+    estimatedCost: number;
+    paidActual: number;
+    allocatedAmount: number;
+    remaining: number;
+    progressPct: number;
+    goalStatusAr: string;
+  }>;
   emergencySilos: EmergencySiloRow[];
   goldBullion10gTargetEgp: number;
   goldHoldingsActualEgp: number;
@@ -113,6 +139,7 @@ export interface ComputedDashboardAndAudit {
     bookValue: number;
     lastAuditDate: string | null;
     daysElapsed: number | null;
+    auditStatusAr: string;
   }>;
   investableNetWorthMarkToMarket: number;
   annualCoreSavingsRatePct: number;
@@ -410,20 +437,73 @@ export function computeDashboardAndAudit(params: {
     givingRatioGsrPct,
   };
 
-  // Stale Non-Current Assets (> 90 days)
+  // Stale Non-Current Assets (> 90 days), sorted desc by bookValue
   const staleAssets = derivedAssets
     .filter((a) => {
       if (a.assetType === 'Current' || a.currentValue <= 0) return false;
       if (!a.lastAuditDate) return true;
       return daysBetween(sysToday, a.lastAuditDate) > settings.staleAuditDays;
     })
-    .map((a) => ({
-      code: a.code,
-      name: a.name,
-      entityName: a.entityName,
-      bookValue: a.currentValue,
-      lastAuditDate: a.lastAuditDate,
-      daysElapsed: a.lastAuditDate ? daysBetween(sysToday, a.lastAuditDate) : null,
+    .map((a) => {
+      const daysElapsed = a.lastAuditDate ? daysBetween(sysToday, a.lastAuditDate) : null;
+      const auditStatusAr =
+        daysElapsed === null
+          ? '⚠️ غير مدقق'
+          : daysElapsed > 180
+            ? '🚨 متقادم جداً (>180 يوم)'
+            : `⚠️ يلزم التدقيق (>${settings.staleAuditDays} يوم)`;
+      return {
+        code: a.code,
+        name: a.name,
+        entityName: a.entityName,
+        bookValue: a.currentValue,
+        lastAuditDate: a.lastAuditDate,
+        daysElapsed,
+        auditStatusAr,
+      };
+    })
+    .sort((a, b) => b.bookValue - a.bookValue);
+
+  // Top 5 Active Debts (Decision Dashboard)
+  const topActiveDebts = derivedLiabilities
+    .filter((l) => l.liabilType !== 'Commitment' && l.remainingBalance > 0)
+    .sort((a, b) => a.daysRemaining - b.daysRemaining)
+    .slice(0, 5)
+    .map((l) => ({
+      id: l.id,
+      code: l.code,
+      creditor: l.creditor,
+      entityName: l.entityName,
+      remainingBalance: l.remainingBalance,
+      dueDate: l.dueDate,
+      daysRemaining: l.daysRemaining,
+      status: l.status,
+    }));
+
+  // Top 6 Priority / Overdue Goals (ERR-74 Decision Dashboard)
+  const topPriorityGoals = planning.goals
+    .filter((g) => g.status === 'Active' && !g.isCompleted)
+    .sort((a, b) => {
+      const aOverdue = a.targetDate < sysToday ? 0 : 1;
+      const bOverdue = b.targetDate < sysToday ? 0 : 1;
+      if (aOverdue !== bOverdue) return aOverdue - bOverdue;
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      return a.targetDate.localeCompare(b.targetDate);
+    })
+    .slice(0, 6)
+    .map((g) => ({
+      id: g.id,
+      code: g.code,
+      name: g.name,
+      entityName: g.entityName,
+      priority: g.priority,
+      targetDate: g.targetDate,
+      estimatedCost: g.estimatedCost,
+      paidActual: g.paidActual,
+      allocatedAmount: g.allocatedAmount,
+      remaining: g.remaining,
+      progressPct: g.progressPct,
+      goalStatusAr: g.goalStatusAr,
     }));
 
   // Real Investable Net Worth (Current Assets + Market Investments - Total Liabilities)
@@ -498,7 +578,12 @@ export function computeDashboardAndAudit(params: {
   ).length;
   const c21NanScan = derivedAssets.filter((a) => !Number.isFinite(a.currentValue)).length;
   const c22StalePrices = investments.holdings.filter((h) => h.isStalePrice).length;
-  const c23PaperGoalAlloc = dMax0(D(planning.totalAllocatedGoals).minus(totalLiquidCash));
+  // FND-07: AUDT #23 compares total goal allocation against Free Cash + 90% Investment Pool
+  const c23PaperGoalAlloc = dMax0(
+    D(planning.totalAllocatedGoals)
+      .minus(planning.totalFreeCashForGoals)
+      .minus(planning.investPool90),
+  );
   const c24Near7dObligations = round2(
     derivedLiabilities
       .filter((l) => l.daysRemaining <= 7 && l.liabilType !== 'Commitment')
@@ -632,7 +717,7 @@ export function computeDashboardAndAudit(params: {
       AUDIT_HEALTH_PCT: auditHealthScorePct,
     },
     BLOCK_LIQUID_ROSTER: derivedAssets
-      .filter((a) => a.valuationMethod === 'Liquid')
+      .filter((a) => a.liquidityTier === 'Cash')
       .sort((a, b) => b.currentValue - a.currentValue)
       .map((a) => ({
         assetCode: a.code,
@@ -641,7 +726,7 @@ export function computeDashboardAndAudit(params: {
         balanceEgp: a.currentValue,
         liquidType: a.liquidType,
         weightPct:
-          totalRow.liquidTotal > 0 ? round4(dDiv(a.currentValue, totalRow.liquidTotal, 0)) : 0,
+          totalLiquidCash > 0 ? round4(dDiv(a.currentValue, totalLiquidCash, 0)) : 0,
       })),
     BLOCK_AUDIT_ALERTS: auditChecks.filter((c) => c.severity !== 'ok'),
   };
@@ -651,10 +736,14 @@ export function computeDashboardAndAudit(params: {
     totalNetWorth: totalRow.netEquity,
     totalLiquidCash,
     urgentDebtsTotal,
+    due30DaysNonUrgent: planning.due30DaysNonUrgent,
     freeCashAvailable,
+    unallocatedGoalCash: planning.unallocatedGoalCash,
     runwayMonths,
     debtToAssetRatio: totalRow.debtRatio,
     topLiquidVaults,
+    topActiveDebts,
+    topPriorityGoals,
     emergencySilos,
     goldBullion10gTargetEgp,
     goldHoldingsActualEgp,
