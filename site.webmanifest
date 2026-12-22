@@ -1,0 +1,12 @@
+{
+  "name": "تكنو فيجن سوليوشنز",
+  "short_name": "TVS",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/TVS/",
+  "scope": "/TVS/",
+  "display": "standalone",
+  "background_color": "#ddeaf2",
+  "theme_color": "#101827",
+  "icons": [{ "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png" }]
+}
