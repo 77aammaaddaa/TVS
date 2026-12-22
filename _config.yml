@@ -7,10 +7,11 @@ exclude:
   - Gemfile.lock
   - node_modules
   - vendor
+  - backend
+  - tests
+  - tools
   - README.md
   - AGENTS.md
   - ROADMAP.md
   - KNOWN_ISSUES.md
   - CHANGELOG.md
-  - tools/README.md
-  - tvs.page/README.md
